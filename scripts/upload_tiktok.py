@@ -220,8 +220,9 @@ def poll_status(access_token: str, publish_id: str, attempts: int = 10, delay_s:
     return {"status": "TIMEOUT"}
 
 
-def update_refresh_token_secret(new_refresh_token: str) -> bool:
-    """Atualiza o secret TIKTOK_REFRESH_TOKEN no GitHub, se um PAT estiver configurado."""
+def update_refresh_token_secret(new_refresh_token: str, nome_secret: str = "TIKTOK_REFRESH_TOKEN") -> bool:
+    """Grava um valor num secret do repositório (padrão: TIKTOK_REFRESH_TOKEN),
+    usando o PAT GH_PAT_FOR_SECRETS."""
     pat = os.environ.get("GH_PAT_FOR_SECRETS")
     repo = os.environ.get("GITHUB_REPOSITORY")
     if not pat or not repo:
@@ -257,7 +258,7 @@ def update_refresh_token_secret(new_refresh_token: str) -> bool:
 
     body = json.dumps({"encrypted_value": encrypted_b64, "key_id": key_data["key_id"]}).encode("utf-8")
     req = urllib.request.Request(
-        f"{api_base}/TIKTOK_REFRESH_TOKEN",
+        f"{api_base}/{nome_secret}",
         data=body,
         method="PUT",
         headers={

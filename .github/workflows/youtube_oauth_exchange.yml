@@ -1,0 +1,62 @@
+name: YouTube - trocar código de autorização por token (uso único)
+
+# Troca o "code" do login do Google (endereço http://localhost/?code=... que
+# aparece no navegador depois de autorizar) por um refresh_token e salva
+# direto no secret YOUTUBE_REFRESH_TOKEN (precisa do GH_PAT_FOR_SECRETS).
+# Nada sensível aparece no log.
+
+on:
+  workflow_dispatch:
+    inputs:
+      endereco_ou_codigo:
+        description: "Endereço completo http://localhost/?code=... (ou só o code)"
+        required: true
+        type: string
+
+jobs:
+  exchange:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar PyNaCl (criptografia do secret)
+        run: pip install pynacl
+      - name: Trocar code por token e salvar
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          GH_PAT_FOR_SECRETS: ${{ secrets.GH_PAT_FOR_SECRETS }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          ENTRADA: ${{ inputs.endereco_ou_codigo }}
+        run: |
+          python3 -u - <<'PY'
+          import json, os, sys, urllib.parse, urllib.request, urllib.error
+          sys.path.insert(0, "scripts")
+          from upload_tiktok import update_refresh_token_secret
+
+          entrada = os.environ["ENTRADA"].strip()
+          code = urllib.parse.parse_qs(urllib.parse.urlparse(entrada).query).get("code", [entrada])[0]
+          dados = urllib.parse.urlencode({
+              "code": code,
+              "client_id": os.environ["YOUTUBE_CLIENT_ID"],
+              "client_secret": os.environ["YOUTUBE_CLIENT_SECRET"],
+              "redirect_uri": "http://localhost",
+              "grant_type": "authorization_code",
+          }).encode()
+          try:
+              resp = json.loads(urllib.request.urlopen(urllib.request.Request(
+                  "https://oauth2.googleapis.com/token", data=dados), timeout=60).read())
+          except urllib.error.HTTPError as e:
+              print("Google respondeu", e.code, e.read()[:400].decode(errors="replace"))
+              sys.exit(1)
+          print("Permissões concedidas:", resp.get("scope"))
+          rt = resp.get("refresh_token")
+          if not rt:
+              print("ERRO: o Google não devolveu refresh_token (refaça o login pelo link, que já pede consentimento).")
+              sys.exit(1)
+          if not update_refresh_token_secret(rt, "YOUTUBE_REFRESH_TOKEN"):
+              sys.exit(1)
+          print("OK: secret YOUTUBE_REFRESH_TOKEN salvo direto, sem expor no log.")
+          PY

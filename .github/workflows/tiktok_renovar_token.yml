@@ -11,6 +11,10 @@ on:
   schedule:
     - cron: "41 13 * * 1"  # segundas, 10:41 em Brasília
 
+concurrency:
+  group: video3d  # não renova o token ao mesmo tempo que o vídeo diário ou a coleta
+  cancel-in-progress: false
+
 jobs:
   renovar:
     runs-on: ubuntu-latest

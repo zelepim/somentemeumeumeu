@@ -1,0 +1,47 @@
+name: Engajamento semanal (YouTube + TikTok)
+
+# Coleta views, retenção e interações dos vídeos, dá uma nota para cada tema
+# e escreve data/aprendizados_3d.md, que o gerador de roteiros usa para
+# puxar os próximos vídeos na direção do que o público mais assistiu.
+
+on:
+  schedule:
+    - cron: "37 14 * * 0"  # domingos, 10:37 em Cuiabá
+  workflow_dispatch:
+
+concurrency:
+  group: video3d  # mesmo grupo do vídeo diário: os dois giram o token do TikTok
+  cancel-in-progress: false
+
+jobs:
+  coletar:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar dependências
+        run: pip install -r requirements.txt pynacl
+      - name: Coletar e analisar
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          GH_PAT_FOR_SECRETS: ${{ secrets.GH_PAT_FOR_SECRETS }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python -u scripts/engajamento/coletar.py
+      - name: Salvar resultados
+        run: |
+          git config user.name "pipeline-engajamento"
+          git config user.email "pipeline-engajamento@users.noreply.github.com"
+          git add data/engajamento.json data/pontuacao_temas.json data/aprendizados_3d.md
+          git commit -m "Engajamento: $(date -u +%Y-%m-%d)" || exit 0
+          git pull --rebase origin main
+          git push origin HEAD:main

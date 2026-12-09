@@ -152,14 +152,28 @@ def doc(nome: str, caminho: pathlib.Path, cache=False) -> dict:
 # ---------------------------------------------------------------- tema
 
 def escolher_tema():
+    """Na maioria das vezes repete os temas com melhor nota do público
+    (data/pontuacao_temas.json, gerado pelo coletor de engajamento); no resto,
+    explora o tema menos usado, para continuar testando coisas novas."""
     temas = json.loads(ler(TEMAS))
     usados = json.loads(ler(USADOS)) if USADOS.exists() else []
     contagem = {t: 0 for t in temas}
     for u in usados:
         if u.get("tema") in contagem:
             contagem[u["tema"]] += 1
-    menor = min(contagem.values())
-    tema = random.choice([t for t, c in contagem.items() if c == menor])
+    ultimo = usados[-1].get("tema") if usados else None
+    notas = {}
+    arq_notas = DATA / "pontuacao_temas.json"
+    if arq_notas.exists():
+        notas = {t: v["nota_media"] for t, v in json.loads(ler(arq_notas)).items() if t in contagem and t != ultimo}
+    if len(notas) >= 3 and random.random() < 0.6:
+        melhores = sorted(notas, key=lambda t: -notas[t])[:3]
+        tema = random.choice(melhores)
+        log(f"Tema escolhido pelo engajamento (nota {notas[tema]}).")
+    else:
+        candidatos = {t: c for t, c in contagem.items() if t != ultimo} or contagem
+        menor = min(candidatos.values())
+        tema = random.choice([t for t, c in candidatos.items() if c == menor])
     return tema, [u["assunto"] for u in usados]
 
 
@@ -201,7 +215,11 @@ def escrever_roteiro(tema, usados, alvo_s, forcado=None):
         f"Tema da vez (da lista do canal): {tema}\n"
         "Escolha UM assunto específico, real e verificável dentro desse tema.\n"
     )
-    user = f"""{pedido}
+    aprendizados = ""
+    if (DATA / "aprendizados_3d.md").exists():
+        aprendizados = ("\nO que o público do canal tem mostrado (use como guia para o assunto, o gancho e o título, sem copiar vídeos antigos):\n"
+                        + ler(DATA / "aprendizados_3d.md") + "\n")
+    user = f"""{pedido}{aprendizados}
 Assuntos que o canal JÁ fez (não repita nem faça variação muito parecida):
 {json.dumps(usados, ensure_ascii=False)}
 
@@ -539,7 +557,9 @@ def main():
 
     usados_lista = json.loads(ler(USADOS)) if USADOS.exists() else []
     usados_lista.append({"tema": tema if not forcado else "pedido manual", "assunto": roteiro["assunto"],
-                         "slug": slug, "titulo": roteiro["titulo"], "data": datetime.date.today().isoformat()})
+                         "slug": slug, "titulo": roteiro["titulo"],
+                         "gancho": roteiro["narracao"].strip().splitlines()[0],
+                         "duracao": round(duracao, 1), "data": datetime.date.today().isoformat()})
     USADOS.write_text(json.dumps(usados_lista, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     if os.environ.get("GITHUB_OUTPUT"):
