@@ -57,6 +57,13 @@ jobs:
           YOUTUBE_PRIVACY_STATUS: ${{ secrets.YOUTUBE_PRIVACY_STATUS }}
         run: python scripts/upload_youtube.py
 
+      - name: Sincronizar com o remoto antes de salvar o histórico
+        # evita falha de "non-fast-forward" caso o branch tenha recebido
+        # commits novos (ex: alguém editando o código) enquanto este
+        # workflow estava rodando
+        run: git pull --rebase origin main
+        continue-on-error: true
+
       - name: Salvar histórico de temas usados
         uses: stefanzweifel/git-auto-commit-action@v5
         with:
