@@ -7,5 +7,15 @@
     "titulo": "A Torre de Pisa só não caiu por causa de uma pausa",
     "gancho": "A Torre de Pisa só não caiu porque a obra ficou parada quase cem anos.",
     "duracao": 57.5
+  },
+  {
+    "tema": "um desastre que mudou as regras de construção",
+    "assunto": "Ronan Point: a explosão de gás que derrubou um prédio inteiro",
+    "slug": "ronan-point-colapso-progressivo",
+    "titulo": "O prédio novo que caiu com uma explosão de fósforo",
+    "gancho": "Um prédio novinho desaba sozinho depois de uma simples explosão de gás.",
+    "duracao": 96.7,
+    "data": "2026-12-09",
+    "publicado": false
   }
 ]

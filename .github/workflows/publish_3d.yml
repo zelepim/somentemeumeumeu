@@ -117,9 +117,23 @@ jobs:
         run: |
           git config user.name "pipeline-video3d"
           git config user.email "pipeline-video3d@users.noreply.github.com"
+          # guarda a entrada nova, atualiza o repositório e acrescenta de novo
+          # (evita conflito se o arquivo mudou durante as horas de render)
+          python3 - <<'PY'
+          import json, subprocess
+          p = "data/assuntos_3d_usados.json"
+          novo = json.load(open(p, encoding="utf-8"))[-1]
+          subprocess.run(["git", "checkout", "--", p], check=True)
+          subprocess.run(["git", "pull", "--rebase", "origin", "main"], check=True)
+          lista = json.load(open(p, encoding="utf-8"))
+          if not any(x.get("slug") == novo.get("slug") for x in lista):
+              lista.append(novo)
+          with open(p, "w", encoding="utf-8") as f:
+              json.dump(lista, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          PY
           git add data/assuntos_3d_usados.json
-          git commit -m "Histórico 3D: ${{ steps.criar.outputs.slug }}"
-          git pull --rebase origin main
+          git commit -m "Histórico 3D: ${{ steps.criar.outputs.slug }}" || exit 0
           git push origin HEAD:main
 
       - name: Arquivar saída (para conferir se algo falhar)

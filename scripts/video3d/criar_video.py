@@ -68,16 +68,18 @@ def run(cmd, check=True, cwd=PACK):
 
 # ---------------------------------------------------------------- Claude
 
-def claude(system, messages, max_tokens=16000, busca=False, pensar=0) -> str:
+def claude(system, messages, max_tokens=16000, busca=False, pensar=None) -> str:
     """Chama o Claude (streaming) e devolve o texto final. Com busca=True,
     usa a ferramenta de busca na web do próprio Claude para conferir fatos.
-    `pensar` = orçamento de tokens de raciocínio (0 = sem raciocínio). O
-    orçamento é sempre explícito: sem ele, o modelo pode gastar o limite
-    inteiro pensando e devolver a resposta vazia."""
+    `pensar` = esforço de raciocínio ("low", "medium", "high") ou None para
+    responder direto. O esforço é sempre explícito: sem ele, o modelo pode
+    gastar o limite inteiro pensando e devolver a resposta vazia."""
+    kwargs = dict(model=MODELO, max_tokens=max_tokens, system=system, messages=list(messages))
     if pensar:
-        max_tokens = max(max_tokens, pensar + 8000)
-    kwargs = dict(model=MODELO, max_tokens=max_tokens, system=system, messages=list(messages),
-                  thinking={"type": "enabled", "budget_tokens": pensar} if pensar else {"type": "disabled"})
+        kwargs["thinking"] = {"type": "adaptive"}
+        kwargs["extra_body"] = {"output_config": {"effort": pensar}}
+    else:
+        kwargs["thinking"] = {"type": "disabled"}
     if busca:
         kwargs["tools"] = [{"type": "web_search_20250305", "name": "web_search", "max_uses": 6}]
     textos = []
@@ -88,9 +90,11 @@ def claude(system, messages, max_tokens=16000, busca=False, pensar=0) -> str:
                 msg = s.get_final_message()
         except anthropic.BadRequestError as exc:
             texto_erro = str(exc).lower()
-            if "thinking" in texto_erro and kwargs["thinking"]["type"] != "disabled":
+            if ("thinking" in texto_erro or "output_config" in texto_erro or "effort" in texto_erro) \
+                    and kwargs["thinking"]["type"] != "disabled":
                 log(f"Aviso: modo de raciocínio recusado ({exc}); seguindo sem ele.")
                 kwargs["thinking"] = {"type": "disabled"}
+                kwargs.pop("extra_body", None)
                 continue
             if busca and "tools" in kwargs:
                 log(f"Aviso: busca na web indisponível ({exc}); seguindo sem ela.")
@@ -109,6 +113,7 @@ def claude(system, messages, max_tokens=16000, busca=False, pensar=0) -> str:
                 refez_sem_pensar = True
                 kwargs.update(thinking={"type": "disabled"}, max_tokens=kwargs["max_tokens"] * 2,
                               messages=list(messages))
+                kwargs.pop("extra_body", None)
                 textos = []
                 continue
         return "".join(textos)
@@ -236,7 +241,7 @@ Regras:
 Responda com UM bloco ```json``` exatamente neste formato:
 {FORMATO_ROTEIRO}"""
     msgs = [{"role": "user", "content": user}]
-    texto = claude(system, msgs, max_tokens=16000, busca=True, pensar=4000)
+    texto = claude(system, msgs, max_tokens=24000, busca=True, pensar="low")
     return pedir_json(system, msgs, texto, max_tokens=8000), system, user
 
 
@@ -257,7 +262,10 @@ REGRAS_STORYBOARD = """Regras deste pipeline automático (além das seções 5 e
 - Cada cena com pelo menos 2 tipos de animação (movimento, fluxo, transformação, máquina, ação do personagem). Câmera e fala não contam.
 - Mostre o que cada frase fala acontecendo. Se faltar um objeto no catálogo, componha com "forma", "tubo", "fluxos" e "anim" (nunca invente nomes de asset).
 - Guia/narrador: preset "construtor" com overrides {"top": {"color": "#2d9cdb"}}, igual em todas as cenas em que aparece. Quando fala para o público: viraPara camera + ação talk com "fala": true, "camada": 1, "mascara": ["head","face","armL"]. Personagens em mais da metade das cenas.
-- Enquadramento (o erro mais comum): personagens perto da câmera (z maior que o objeto principal) para aparecerem grandes; câmera "fixa" ou "travelling" com pos/olha explícitos e fov 40 a 48; para objetos de 8 a 12 m de altura, câmera a 15 a 20 m. Nada cortado, câmera nunca dentro de objetos.
+- CÂMERA (o erro mais comum, que já estragou vídeos): use "tipo": "enquadrar" em pelo menos 4 de cada 5 cenas. O motor calcula a distância certa pelo tamanho do alvo, então não chute coordenadas. "alvo" = o objeto principal da cena (prédio, máquina, ponte...) com "plano": "geral" para mostrá-lo INTEIRO, ou o personagem com "plano": "medio" quando ele fala. Dê movimento com "deriva" (10 a 25) e "aproxima" (0,85 a 0,95). Use "fixa"/"travelling" só quando o enquadrar não der o ângulo, e então com a câmera a pelo menos 1,5 vez a altura do alvo de distância. Nunca a câmera dentro ou colada em estruturas (vigas, lajes, paredes).
+- O ACONTECIMENTO PRINCIPAL do vídeo (a queda, a explosão, a construção, a enchente...) tem que aparecer INTEIRO em plano geral, com o objeto todo visível e a ação acontecendo (etapa, anim, aparece/some, fluxos), não só sugerido por close.
+- Guia: no máximo 1 em cada 3 cenas pode ser só o guia falando em plano médio; nas outras, ele aparece junto do objeto, a 3 a 6 m dele e mais perto da câmera (z maior), fazendo uma ação (apontar, se assustar, agachar...).
+- Fluxos de fumaça, poeira, vapor ou fogo nunca na posição de um personagem (cobrem o rosto); ponha na origem do processo.
 - Nada flutuando: tudo apoiado no chão (y = 0) ou em cima de algo com a altura certa (alturas no RESUMO/CATALOG). Um objeto composto com várias "forma" que inclina ou gira junto precisa de "anim.pos" (keyframes no mundo [[t,[x,y,z]],...] com "suave": false) calculado para cada peça.
 - Primeira cena: texto estilo "titulo" com o gancho da tela desde 0,2 s. Última cena: texto estilo "pergunta" com a pergunta da tela.
 - Poucos elementos: no máximo um elemento (seta, ícone ou etiqueta) a cada duas cenas; efeitos pretoebranco/tremor só no problema ou desastre.
@@ -275,7 +283,7 @@ def gerar_storyboard(roteiro, pasta, slug):
         doc("catalog/RESUMO.md", PACK / "catalog/RESUMO.md"),
         doc("docs/processos.md", PACK / "docs/processos.md"),
         doc("docs/storyboard.md", PACK / "docs/storyboard.md"),
-        doc("projects/exemplo-casa/storyboard.json (exemplo de formato)", PACK / "projects/exemplo-casa/storyboard.json", cache=True),
+        doc("projects/exemplo-asfalto/storyboard.json (o PADRÃO DE QUALIDADE do pack: imite o ritmo, a câmera e a quantidade de ação)", PACK / "projects/exemplo-asfalto/storyboard.json", cache=True),
     ]
     user = f"""Projeto: projects/{slug}
 Título: {roteiro['titulo']}
@@ -294,7 +302,7 @@ Responda com DOIS blocos, nesta ordem:
 1. ```markdown``` com o plano-animacao.md: uma tabela com uma linha por frase (Frase | A ideia vira... | O que se MOVE | O que FLUI | O que se TRANSFORMA | Quem FAZ | Cenário e plano), nenhuma célula vazia.
 2. ```json``` com o storyboard.json COMPLETO (versao, titulo, formato 1080x1920 30 fps, duracao, audio, palavras, legendas, ambiente, cenas), em JSON compacto (sem indentação nem quebras de linha), para a resposta sair mais rápido."""
     msgs = [{"role": "user", "content": user}]
-    texto = claude(system, msgs, max_tokens=64000, pensar=8000)
+    texto = claude(system, msgs, max_tokens=64000, pensar="medium")
     try:
         plano = bloco(texto, "markdown")
     except ValueError:
@@ -354,7 +362,7 @@ def corrigir(system, user, sb_atual, pedido, max_tokens=24000):
         {"role": "assistant", "content": "```json\n" + json.dumps(sb_atual, ensure_ascii=False, separators=(",", ":")) + "\n```"},
         {"role": "user", "content": pedido + "\n" + FORMATO_PATCH},
     ]
-    resp = pedir_json(system, msgs, claude(system, msgs, max_tokens=max_tokens, pensar=3000), max_tokens=max_tokens)
+    resp = pedir_json(system, msgs, claude(system, msgs, max_tokens=max_tokens, pensar="low"), max_tokens=max_tokens)
     return aplicar_patch(sb_atual, resp)
 
 
@@ -425,7 +433,7 @@ Corrija só cenas com problema VISÍVEL; as outras ficam de fora."""})
     msgs = [{"role": "user", "content": user},
             {"role": "assistant", "content": "Storyboard pronto."},
             {"role": "user", "content": conteudo}]
-    return pedir_json(system, msgs, claude(system, msgs, max_tokens=24000, pensar=3000), max_tokens=24000)
+    return pedir_json(system, msgs, claude(system, msgs, max_tokens=32000, pensar="medium"), max_tokens=32000)
 
 
 # ---------------------------------------------------------------- render
@@ -534,6 +542,11 @@ def main():
     pasta.mkdir(parents=True)
     log(f"Assunto: {roteiro['assunto']} → projects/{slug}")
 
+    palavras_alvo = round(alvo_s * PALAVRAS_POR_SEG)
+    n_palavras = len(roteiro["narracao"].split())
+    if not (0.9 * palavras_alvo <= n_palavras <= 1.08 * palavras_alvo):
+        log(f"Roteiro com {n_palavras} palavras (alvo {palavras_alvo}); ajustando antes de gerar a voz.")
+        roteiro = ajustar_tamanho(sys_rot, user_rot, roteiro, n_palavras / PALAVRAS_POR_SEG, alvo_s)
     for tentativa in range(2):
         (pasta / "narracao.txt").write_text(roteiro["narracao"].strip() + "\n", encoding="utf-8")
         run(["node", "tools/voz.mjs", "gerar", f"projects/{slug}"])
@@ -554,14 +567,23 @@ def main():
     (pasta / "plano-animacao.md").write_text(plano + "\n", encoding="utf-8")
     sb, _ = validar_e_corrigir(system, user, sb, pasta, slug, roteiro, duracao, audio)
 
-    for rodada in range(2):
+    RODADAS = 3
+    for rodada in range(RODADAS + 1):
         log(f"Quadros de conferência (rodada {rodada + 1})...")
         render_quadros(slug)
         rev = revisar_quadros(system, user, sb, pasta)
+        problemas = rev.get("problemas", [])
         if rev.get("aprovado") or not (rev.get("cenas") or rev.get("storyboard")):
             log("Revisão visual: aprovado.")
             break
-        log("Revisão visual: " + "; ".join(rev.get("problemas", []))[:800])
+        log(f"Revisão visual ({len(problemas)} problema(s)): " + "; ".join(problemas)[:800])
+        if rodada == RODADAS:
+            limite = max(2, round(0.2 * len(sb["cenas"])))
+            if len(problemas) > limite:
+                raise RuntimeError(f"Qualidade insuficiente depois de {RODADAS} correções ({len(problemas)} cenas com problema); "
+                                   "o vídeo não será publicado.")
+            log("Problemas restantes são poucos; seguindo para o render.")
+            break
         corrigido = rev["storyboard"] if isinstance(rev.get("storyboard"), dict) else aplicar_patch(sb, rev)
         sb, _ = validar_e_corrigir(system, user, corrigido, pasta, slug, roteiro, duracao, audio)
 
