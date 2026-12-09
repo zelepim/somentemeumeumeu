@@ -22,6 +22,7 @@ import subprocess
 import sys
 
 import edge_tts
+import numpy as np
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUTPUT_DIR = ROOT / "output"
@@ -91,6 +92,23 @@ def build_scene_timeline(scenes: list[dict], total_duration: float) -> list[dict
     return timeline
 
 
+def load_audio_as_array(audio_path: pathlib.Path, sample_rate: int = 16000) -> np.ndarray:
+    """Decodifica o áudio para PCM float32 mono via ffmpeg, em vez de
+    deixar o faster-whisper decodificar sozinho (ele usa a biblioteca
+    PyAV internamente). Numa execução real em produção isso quebrou com
+    "open() got an unexpected keyword argument 'metadata_errors'" —
+    incompatibilidade entre a versão do pacote av instalada e o que o
+    faster-whisper espera. Passando um array numpy já pronto, o
+    faster-whisper pula esse caminho de decodificação (só decodifica
+    via av quando recebe um caminho de arquivo)."""
+    cmd = [
+        "ffmpeg", "-v", "error", "-i", str(audio_path),
+        "-f", "f32le", "-ac", "1", "-ar", str(sample_rate), "-",
+    ]
+    result = subprocess.run(cmd, capture_output=True, check=True)
+    return np.frombuffer(result.stdout, dtype=np.float32)
+
+
 def transcribe_word_timestamps(audio_path: pathlib.Path) -> list[dict]:
     """Transcreve o áudio já gerado com faster-whisper para obter o
     tempo real de início/fim de cada palavra falada. Isso é bem mais
@@ -105,8 +123,9 @@ def transcribe_word_timestamps(audio_path: pathlib.Path) -> list[dict]:
         return []
 
     try:
+        audio_array = load_audio_as_array(audio_path)
         model = WhisperModel("base", device="cpu", compute_type="int8")
-        segments, _ = model.transcribe(str(audio_path), language="pt", word_timestamps=True)
+        segments, _ = model.transcribe(audio_array, language="pt", word_timestamps=True)
         words = []
         for segment in segments:
             for w in segment.words or []:
