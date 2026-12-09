@@ -1,0 +1,84 @@
+name: Gerar e publicar vídeo infográfico 3D isométrico
+
+# Mesma lógica dos outros dois workflows, mas usa
+# assemble_video_isometric.py na etapa de montagem: desenha cenas num
+# estilo "infográfico 3D isométrico" (campo em grade, objetos
+# baixo-poli genéricos, plaquinha com o título) em vez de fotos reais
+# ou dos personagens do Roblox. Reaproveita o MESMO
+# roteiro/narração/legenda.
+#
+# Roda em horários diferentes dos outros dois workflows.
+
+on:
+  schedule:
+    - cron: "0 9 * * *"   # 05:00 UTC-4
+    - cron: "0 21 * * *"  # 17:00 UTC-4
+  workflow_dispatch: {}
+
+jobs:
+  create-and-publish-isometric:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write  # necessário para o passo "Salvar histórico de temas usados" dar push de volta
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Instalar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Instalar dependências Python
+        run: pip install -r requirements.txt
+
+      - name: Gerar roteiro
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          VIDEO_DURATION_SECONDS: "60"
+        run: python scripts/generate_script.py
+
+      - name: Gerar narração e legendas
+        run: python scripts/generate_audio.py
+
+      - name: Montar vídeo infográfico 3D isométrico
+        run: python scripts/assemble_video_isometric.py
+
+      - name: Gerar thumbnail
+        env:
+          THUMBNAIL_PATH: "output/thumbnail_isometric.png"
+        run: python scripts/generate_thumbnail.py
+
+      - name: Publicar no YouTube
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          YOUTUBE_PRIVACY_STATUS: ${{ secrets.YOUTUBE_PRIVACY_STATUS }}
+          VIDEO_PATH: "output/final_isometric.mp4"
+          THUMBNAIL_PATH: "output/thumbnail_isometric.png"
+          TITLE_SUFFIX: " (3D)"
+        run: python scripts/upload_youtube.py
+
+      - name: Sincronizar com o remoto antes de salvar o histórico
+        run: git pull --rebase origin main
+        continue-on-error: true
+
+      - name: Salvar histórico de temas usados
+        uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "chore: atualiza histórico de temas usados (isométrico) [skip ci]"
+          file_pattern: "data/used_topics.json"
+
+      - name: Arquivar saída para depuração (se algo falhar)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: output-debug-isometric
+          path: output/
+          retention-days: 5

@@ -45,6 +45,29 @@ já configuradas (não precisa configurar nada a mais).
 Para rodar localmente: `python scripts/assemble_video_roblox.py` depois
 dos dois primeiros passos (gera `output/final_roblox.mp4`).
 
+### Versão "infográfico 3D isométrico"
+
+Terceiro pipeline, também em paralelo, no estilo visto em vídeos de
+dados/curiosidades (campo em grade vista de cima em ângulo, objetos
+baixo-poli simples — prédio, navio, pilha de moedas, etc. — plaquinha
+com o título do vídeo no topo). A cada cena do roteiro, um objeto
+genérico é escolhido por palavras-chave do termo de busca daquela cena
+(ex.: "ship"/"sea" vira um naviozinho, "gold"/"treasure" vira uma
+pilha de moedas) — não ilustra o fato específico, é um cenário
+consistente reaproveitado em todo vídeo da série, assim como no
+pipeline Roblox.
+
+```
+isometric_scene.py        → desenha a grade isométrica, os objetos baixo-poli e a plaquinha do título
+assemble_video_isometric.py → gera uma imagem por cena, aplica o mesmo zoom (Ken Burns), concatena, queima legenda+áudio
+```
+
+Workflow: `.github/workflows/publish_isometric.yml`, também em
+horário próprio, usando as mesmas secrets (título com sufixo " (3D)").
+
+Para rodar localmente: `python scripts/assemble_video_isometric.py`
+depois dos dois primeiros passos (gera `output/final_isometric.mp4`).
+
 ## Custo
 
 - Geração de roteiro: usa sua chave de API Anthropic (custo pequeno por vídeo, ~poucos centavos)
