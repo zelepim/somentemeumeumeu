@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Cria um vídeo 3D completo com o pack de vídeos 3D (repositório privado
-zelepim/pack-3d, clonado em ./pack), seguindo o AGENTE.md do pack, sem
+zelepim/zelepim-pack-3d, clonado em ./pack), seguindo o AGENTE.md do pack, sem
 nenhuma intervenção:
 
   tema (lista do canal, sem repetir) → roteiro com pesquisa na web (Claude)

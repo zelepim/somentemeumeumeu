@@ -1,7 +1,7 @@
 name: Vídeo 3D diário (pack) — gerar e publicar
 
 # Um vídeo por dia, 100% automático, no modelo do pack de vídeos 3D
-# (repositório privado zelepim/pack-3d): tema da lista do canal, roteiro
+# (repositório privado zelepim/zelepim-pack-3d): tema da lista do canal, roteiro
 # com pesquisa, voz ElevenLabs, storyboard validado e revisado por visão,
 # render 1080x1920 e publicação no YouTube e no TikTok.
 # Ver scripts/video3d/criar_video.py.
@@ -20,7 +20,7 @@ on:
         required: false
         default: "sim"
       salvar_video:
-        description: "Guardar o MP4 também no repositório pack-3d? (sim/nao)"
+        description: "Guardar o MP4 também no repositório zelepim-pack-3d? (sim/nao)"
         required: false
         default: "nao"
 
@@ -41,7 +41,7 @@ jobs:
       - name: Checkout do pack 3D (privado)
         uses: actions/checkout@v4
         with:
-          repository: zelepim/pack-3d
+          repository: zelepim/zelepim-pack-3d
           token: ${{ secrets.GH_PAT_FOR_SECRETS }}
           path: pack
 
@@ -93,7 +93,7 @@ jobs:
           VIDEO_PATH: output/final_3d.mp4
         run: python -u scripts/upload_tiktok.py
 
-      - name: Guardar o projeto no pack-3d (roteiro, storyboard, voz, capa)
+      - name: Guardar o projeto no zelepim-pack-3d (roteiro, storyboard, voz, capa)
         if: ${{ always() && steps.criar.outcome == 'success' }}
         env:
           SLUG: ${{ steps.criar.outputs.slug }}
