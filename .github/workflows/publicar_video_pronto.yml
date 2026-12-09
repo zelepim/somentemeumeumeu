@@ -1,0 +1,76 @@
+name: Publicar vídeo pronto (YouTube + TikTok)
+
+# Publica um vídeo que já foi feito fora do pipeline (ex.: pack de vídeos 3D).
+# Dispare na ref (branch) que contém o vídeo em `video_path`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      titulo:
+        description: "Título"
+        required: true
+      descricao:
+        description: "Descrição (com hashtags)"
+        required: true
+      tags:
+        description: "Tags separadas por vírgula"
+        required: false
+        default: "curiosidades,historia,shorts"
+      video_path:
+        description: "Caminho do vídeo no repositório"
+        required: true
+        default: "pronto/video.mp4"
+      capa_path:
+        description: "Caminho da capa (PNG) no repositório"
+        required: false
+        default: "pronto/capa.png"
+      privacidade_youtube:
+        description: "private | unlisted | public"
+        required: false
+        default: "public"
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar dependências
+        run: pip install -r requirements.txt pynacl
+      - name: Montar metadados (título, descrição, tags)
+        env:
+          TITULO: ${{ inputs.titulo }}
+          DESCRICAO: ${{ inputs.descricao }}
+          TAGS: ${{ inputs.tags }}
+        run: |
+          mkdir -p output
+          python3 - <<'PY'
+          import json, os
+          dados = {
+              "title": os.environ["TITULO"],
+              "description": os.environ["DESCRICAO"],
+              "tags": [t.strip() for t in os.environ["TAGS"].split(",") if t.strip()],
+          }
+          json.dump(dados, open("output/script.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          PY
+      - name: Publicar no YouTube
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          YOUTUBE_PRIVACY_STATUS: ${{ inputs.privacidade_youtube }}
+          VIDEO_PATH: ${{ inputs.video_path }}
+          THUMBNAIL_PATH: ${{ inputs.capa_path }}
+        run: python -u scripts/upload_youtube.py
+      - name: Publicar no TikTok
+        if: always()
+        env:
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          GH_PAT_FOR_SECRETS: ${{ secrets.GH_PAT_FOR_SECRETS }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          VIDEO_PATH: ${{ inputs.video_path }}
+        run: python -u scripts/upload_tiktok.py
