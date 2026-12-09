@@ -217,7 +217,7 @@ def escrever_aprendizados(linhas):
     client = anthropic.Anthropic()
     tabela = json.dumps(linhas, ensure_ascii=False, indent=1)
     with client.messages.stream(
-        model=os.environ.get("CLAUDE_MODEL") or "claude-sonnet-5", max_tokens=3000, thinking={"type": "disabled"},
+        model=os.environ.get("CLAUDE_MODEL_BARATO") or "claude-haiku-5-5", max_tokens=3000, thinking={"type": "disabled"},
         messages=[{"role": "user", "content": f"""Estes são os vídeos do canal (curiosidades históricas em animação 3D, Shorts/TikTok de 60 a 120 s) com seus números. "nota" é de 0 a 100 (alcance por dia, retenção e interação, relativos ao melhor vídeo).
 
 {tabela}

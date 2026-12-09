@@ -38,7 +38,15 @@ OUT = ROOT / "output"
 DATA = ROOT / "data"
 TEMAS = DATA / "temas_3d.json"
 USADOS = DATA / "assuntos_3d_usados.json"
-MODELO = os.environ.get("CLAUDE_MODEL") or "claude-sonnet-5"
+MODELO = os.environ.get("CLAUDE_MODEL") or "claude-sonnet-5"                   # roteiro e storyboard
+MODELO_BARATO = os.environ.get("CLAUDE_MODEL_BARATO") or "claude-haiku-5-5"     # correções e revisões
+# US$ por milhão de tokens (entrada, saída) — estimativa, ajustável por variável de ambiente
+PRECOS = {
+    MODELO: (float(os.environ.get("PRECO_ENTRADA", 3)), float(os.environ.get("PRECO_SAIDA", 15))),
+    MODELO_BARATO: (float(os.environ.get("PRECO_ENTRADA_BARATO", 1)), float(os.environ.get("PRECO_SAIDA_BARATO", 5))),
+}
+PRECO_BUSCA = 0.01  # US$ por pesquisa na web
+GASTO = {}          # modelo -> contadores de tokens desta execução
 
 DUR_MIN, DUR_MAX = 61, 118          # segundos de narração aceitos (60 s a 2 min)
 PALAVRAS_POR_SEG = 2.4              # medido com a voz do canal no ElevenLabs
@@ -68,20 +76,45 @@ def run(cmd, check=True, cwd=PACK):
 
 # ---------------------------------------------------------------- Claude
 
-def claude(system, messages, max_tokens=16000, busca=False, pensar=None) -> str:
+def _contar(modelo, msg):
+    u = msg.usage
+    g = GASTO.setdefault(modelo, {"entrada": 0, "saida": 0, "cache_escrita": 0, "cache_leitura": 0, "buscas": 0, "chamadas": 0})
+    g["entrada"] += u.input_tokens or 0
+    g["saida"] += u.output_tokens or 0
+    g["cache_escrita"] += getattr(u, "cache_creation_input_tokens", 0) or 0
+    g["cache_leitura"] += getattr(u, "cache_read_input_tokens", 0) or 0
+    stu = getattr(u, "server_tool_use", None)
+    g["buscas"] += (getattr(stu, "web_search_requests", 0) or 0) if stu else 0
+    g["chamadas"] += 1
+
+
+def custo_estimado() -> tuple:
+    total, linhas = 0.0, []
+    for modelo, g in GASTO.items():
+        pe, ps = PRECOS.get(modelo, (3, 15))
+        c = (g["entrada"] * pe + g["cache_escrita"] * pe * 2 + g["cache_leitura"] * pe * 0.1 + g["saida"] * ps) / 1e6 \
+            + g["buscas"] * PRECO_BUSCA
+        total += c
+        linhas.append(f"{modelo}: {g['chamadas']} chamadas, entrada {g['entrada']:,} + cache {g['cache_escrita']:,}/{g['cache_leitura']:,} "
+                      f"(escrita/leitura), saída {g['saida']:,}, {g['buscas']} buscas ≈ US$ {c:.2f}")
+    return total, linhas
+
+
+def claude(system, messages, max_tokens=16000, busca=False, pensar=None, modelo=None) -> str:
     """Chama o Claude (streaming) e devolve o texto final. Com busca=True,
     usa a ferramenta de busca na web do próprio Claude para conferir fatos.
     `pensar` = esforço de raciocínio ("low", "medium", "high") ou None para
     responder direto. O esforço é sempre explícito: sem ele, o modelo pode
     gastar o limite inteiro pensando e devolver a resposta vazia."""
-    kwargs = dict(model=MODELO, max_tokens=max_tokens, system=system, messages=list(messages))
+    modelo = modelo or MODELO
+    kwargs = dict(model=modelo, max_tokens=max_tokens, system=system, messages=list(messages))
     if pensar:
         kwargs["thinking"] = {"type": "adaptive"}
         kwargs["extra_body"] = {"output_config": {"effort": pensar}}
     else:
         kwargs["thinking"] = {"type": "disabled"}
     if busca:
-        kwargs["tools"] = [{"type": "web_search_20250305", "name": "web_search", "max_uses": 6}]
+        kwargs["tools"] = [{"type": "web_search_20250305", "name": "web_search", "max_uses": 3}]
     textos = []
     refez_sem_pensar = False
     for _ in range(8):  # "pause_turn": a busca pediu mais tempo; continua de onde parou
@@ -90,6 +123,11 @@ def claude(system, messages, max_tokens=16000, busca=False, pensar=None) -> str:
                 msg = s.get_final_message()
         except anthropic.BadRequestError as exc:
             texto_erro = str(exc).lower()
+            if "ttl" in texto_erro:  # cache de 1 hora indisponível: usa o de 5 minutos
+                for b in kwargs["system"]:
+                    if isinstance(b, dict) and "cache_control" in b:
+                        b["cache_control"] = {"type": "ephemeral"}
+                continue
             if ("thinking" in texto_erro or "output_config" in texto_erro or "effort" in texto_erro) \
                     and kwargs["thinking"]["type"] != "disabled":
                 log(f"Aviso: modo de raciocínio recusado ({exc}); seguindo sem ele.")
@@ -101,6 +139,7 @@ def claude(system, messages, max_tokens=16000, busca=False, pensar=None) -> str:
                 kwargs.pop("tools")
                 continue
             raise
+        _contar(modelo, msg)
         texto = "".join(b.text for b in msg.content if b.type == "text")
         textos.append(texto)
         if msg.stop_reason == "pause_turn":
@@ -137,7 +176,7 @@ def json_da_resposta(texto: str) -> dict:
         return json.loads(texto[ini: fim + 1])
 
 
-def pedir_json(system, messages, texto, max_tokens=16000) -> dict:
+def pedir_json(system, messages, texto, max_tokens=16000, modelo=None) -> dict:
     """Lê o JSON da resposta; se não vier (ou vier quebrado), mostra no log o
     que veio e pede de novo só o bloco JSON, sem ferramentas."""
     try:
@@ -148,13 +187,13 @@ def pedir_json(system, messages, texto, max_tokens=16000) -> dict:
         {"role": "assistant", "content": texto.strip() or "(sem texto)"},
         {"role": "user", "content": "Responda agora SOMENTE com o bloco ```json``` completo, no formato pedido, sem nenhum texto fora dele."},
     ]
-    return json_da_resposta(claude(system, msgs, max_tokens=max_tokens))
+    return json_da_resposta(claude(system, msgs, max_tokens=max_tokens, modelo=modelo))
 
 
 def doc(nome: str, caminho: pathlib.Path, cache=False) -> dict:
     b = {"type": "text", "text": f"<arquivo nome=\"{nome}\">\n{ler(caminho)}\n</arquivo>"}
     if cache:
-        b["cache_control"] = {"type": "ephemeral"}
+        b["cache_control"] = {"type": "ephemeral", "ttl": "1h"}
     return b
 
 
@@ -214,7 +253,6 @@ def escrever_roteiro(tema, usados, alvo_s, forcado=None):
     palavras = round(alvo_s * PALAVRAS_POR_SEG)
     system = [
         {"type": "text", "text": "Você é o roteirista do canal descrito em canal.json e segue à risca o AGENTE.md e o roteiro-viral.md do pack de vídeos 3D. Escreve em português do Brasil."},
-        doc("AGENTE.md", PACK / "AGENTE.md"),
         doc("docs/roteiro-viral.md", PACK / "docs/roteiro-viral.md"),
         doc("catalog/RESUMO.md", PACK / "catalog/RESUMO.md"),
         doc("config/canal.json", PACK / "config/canal.json", cache=True),
@@ -252,7 +290,8 @@ def ajustar_tamanho(system, user, roteiro, dur, alvo_s):
         {"role": "assistant", "content": "```json\n" + json.dumps(roteiro, ensure_ascii=False) + "\n```"},
         {"role": "user", "content": f"A narração gerada durou {dur:.0f} s, fora do intervalo de {DUR_MIN} a {DUR_MAX} s. Reescreva SÓ a narração com {palavras} palavras (alvo {alvo_s} s), mantendo o gancho, os fatos confirmados e a pergunta final. Devolva o JSON completo no mesmo formato."},
     ]
-    return pedir_json(system, msgs, claude(system, msgs, max_tokens=8000), max_tokens=8000)
+    return pedir_json(system, msgs, claude(system, msgs, max_tokens=8000, modelo=MODELO_BARATO),
+                      max_tokens=8000, modelo=MODELO_BARATO)
 
 
 # ---------------------------------------------------------------- storyboard
@@ -273,6 +312,18 @@ REGRAS_STORYBOARD = """Regras deste pipeline automático (além das seções 5 e
 - "ambiente.fundo" sempre um cenário real escolhido pelo tema (campo, cidade, floresta, deserto, litoral, industrial, interior)."""
 
 
+def exemplo_de_referencia() -> dict:
+    """Trecho (10 primeiras cenas, JSON compacto) do exemplo-asfalto, o padrão
+    de qualidade do pack: mostra ritmo, câmera e quantidade de ação gastando
+    bem menos tokens que o arquivo inteiro."""
+    sb = json.loads(ler(PACK / "projects/exemplo-asfalto/storyboard.json"))
+    trecho = {k: v for k, v in sb.items() if k != "cenas"}
+    trecho["cenas"] = sb.get("cenas", [])[:10]
+    texto = json.dumps(trecho, ensure_ascii=False, separators=(",", ":"))
+    return {"type": "text", "cache_control": {"type": "ephemeral", "ttl": "1h"},
+            "text": f"<arquivo nome=\"projects/exemplo-asfalto/storyboard.json (trecho: 10 primeiras cenas; é o PADRÃO DE QUALIDADE do pack, imite o ritmo, a câmera e a quantidade de ação)\">\n{texto}\n</arquivo>"}
+
+
 def gerar_storyboard(roteiro, pasta, slug):
     frases = json.loads(ler(pasta / "frases.json"))
     voz = json.loads(ler(pasta / "voz.json"))
@@ -283,7 +334,7 @@ def gerar_storyboard(roteiro, pasta, slug):
         doc("catalog/RESUMO.md", PACK / "catalog/RESUMO.md"),
         doc("docs/processos.md", PACK / "docs/processos.md"),
         doc("docs/storyboard.md", PACK / "docs/storyboard.md"),
-        doc("projects/exemplo-asfalto/storyboard.json (o PADRÃO DE QUALIDADE do pack: imite o ritmo, a câmera e a quantidade de ação)", PACK / "projects/exemplo-asfalto/storyboard.json", cache=True),
+        exemplo_de_referencia(),
     ]
     user = f"""Projeto: projects/{slug}
 Título: {roteiro['titulo']}
@@ -302,7 +353,7 @@ Responda com DOIS blocos, nesta ordem:
 1. ```markdown``` com o plano-animacao.md: uma tabela com uma linha por frase (Frase | A ideia vira... | O que se MOVE | O que FLUI | O que se TRANSFORMA | Quem FAZ | Cenário e plano), nenhuma célula vazia.
 2. ```json``` com o storyboard.json COMPLETO (versao, titulo, formato 1080x1920 30 fps, duracao, audio, palavras, legendas, ambiente, cenas), em JSON compacto (sem indentação nem quebras de linha), para a resposta sair mais rápido."""
     msgs = [{"role": "user", "content": user}]
-    texto = claude(system, msgs, max_tokens=64000, pensar="medium")
+    texto = claude(system, msgs, max_tokens=64000, pensar="low")
     try:
         plano = bloco(texto, "markdown")
     except ValueError:
@@ -362,11 +413,12 @@ def corrigir(system, user, sb_atual, pedido, max_tokens=24000):
         {"role": "assistant", "content": "```json\n" + json.dumps(sb_atual, ensure_ascii=False, separators=(",", ":")) + "\n```"},
         {"role": "user", "content": pedido + "\n" + FORMATO_PATCH},
     ]
-    resp = pedir_json(system, msgs, claude(system, msgs, max_tokens=max_tokens, pensar="low"), max_tokens=max_tokens)
+    resp = pedir_json(system, msgs, claude(system, msgs, max_tokens=max_tokens, modelo=MODELO_BARATO),
+                      max_tokens=max_tokens, modelo=MODELO_BARATO)
     return aplicar_patch(sb_atual, resp)
 
 
-def validar_e_corrigir(system, user, sb, pasta, slug, roteiro, duracao, audio, tentativas=4):
+def validar_e_corrigir(system, user, sb, pasta, slug, roteiro, duracao, audio, tentativas=3):
     for i in range(tentativas + 1):
         sb = normalizar_storyboard(sb, roteiro, duracao, audio)
         salvar_sb(pasta, sb)
@@ -433,7 +485,8 @@ Corrija só cenas com problema VISÍVEL; as outras ficam de fora."""})
     msgs = [{"role": "user", "content": user},
             {"role": "assistant", "content": "Storyboard pronto."},
             {"role": "user", "content": conteudo}]
-    return pedir_json(system, msgs, claude(system, msgs, max_tokens=32000, pensar="medium"), max_tokens=32000)
+    return pedir_json(system, msgs, claude(system, msgs, max_tokens=24000, modelo=MODELO_BARATO),
+                      max_tokens=24000, modelo=MODELO_BARATO)
 
 
 # ---------------------------------------------------------------- render
@@ -567,7 +620,7 @@ def main():
     (pasta / "plano-animacao.md").write_text(plano + "\n", encoding="utf-8")
     sb, _ = validar_e_corrigir(system, user, sb, pasta, slug, roteiro, duracao, audio)
 
-    RODADAS = 3
+    RODADAS = 1  # uma revisão com correção + uma conferência final (custo menor)
     for rodada in range(RODADAS + 1):
         log(f"Quadros de conferência (rodada {rodada + 1})...")
         render_quadros(slug)
@@ -578,7 +631,7 @@ def main():
             break
         log(f"Revisão visual ({len(problemas)} problema(s)): " + "; ".join(problemas)[:800])
         if rodada == RODADAS:
-            limite = max(2, round(0.2 * len(sb["cenas"])))
+            limite = max(3, round(0.25 * len(sb["cenas"])))
             if len(problemas) > limite:
                 raise RuntimeError(f"Qualidade insuficiente depois de {RODADAS} correções ({len(problemas)} cenas com problema); "
                                    "o vídeo não será publicado.")
@@ -616,5 +669,20 @@ def main():
     log(f"Pronto: {roteiro['titulo']} ({duracao:.1f} s) → output/final_3d.mp4")
 
 
+def relatorio_custo():
+    total, linhas = custo_estimado()
+    for l in linhas:
+        log("Custo: " + l)
+    log(f"Custo estimado do Claude nesta execução: US$ {total:.2f}")
+    resumo = os.environ.get("GITHUB_STEP_SUMMARY")
+    if resumo:
+        with open(resumo, "a", encoding="utf-8") as f:
+            f.write(f"## Custo estimado da API do Claude: US$ {total:.2f}\n\n" + "".join(f"- {l}\n" for l in linhas)
+                    + "\n_Estimativa com preços de referência; o valor exato está no console da Anthropic._\n")
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        relatorio_custo()
