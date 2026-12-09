@@ -54,7 +54,10 @@ def build_youtube_client():
 
 
 def upload_video(youtube, video_path: pathlib.Path, thumbnail_path: pathlib.Path, script_data: dict) -> str:
-    privacy_status = os.environ.get("YOUTUBE_PRIVACY_STATUS", "private")
+    # usa "or" em vez do default do .get(): no GitHub Actions, um secret
+    # não configurado ainda chega aqui como string vazia (não ausente),
+    # então .get(..., "private") sozinho não pegaria esse caso
+    privacy_status = os.environ.get("YOUTUBE_PRIVACY_STATUS") or "private"
 
     body = {
         "snippet": {
