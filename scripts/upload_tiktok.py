@@ -293,7 +293,24 @@ def main() -> None:
 
         video_size = video_path.stat().st_size
         print(f"[upload_tiktok] Iniciando publicação ({video_size} bytes)...")
-        init_data = init_direct_post(access_token, title, video_size, privacy_level)
+        try:
+            init_data = init_direct_post(access_token, title, video_size, privacy_level)
+        except RuntimeError as exc:
+            # App ainda não auditado pela TikTok: só pode postar como privado,
+            # mesmo que a creator_info tenha oferecido um nível mais aberto.
+            # Repete automaticamente com SELF_ONLY em vez de falhar, já que
+            # isso se resolve sozinho assim que o app for aprovado (nesse
+            # caso o erro simplesmente não vai mais ocorrer).
+            if "unaudited_client_can_only_post_to_private_accounts" in str(exc) and privacy_level != "SELF_ONLY":
+                print(
+                    "[upload_tiktok] App ainda não auditado pela TikTok — "
+                    "tentando de novo com privacy_level=SELF_ONLY (postagem privada).",
+                    file=sys.stderr,
+                )
+                privacy_level = "SELF_ONLY"
+                init_data = init_direct_post(access_token, title, video_size, privacy_level)
+            else:
+                raise
         publish_id = init_data["publish_id"]
         upload_url = init_data["upload_url"]
 
