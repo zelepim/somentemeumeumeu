@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """
 Monta o vídeo final (vertical, 1080x1920) a partir de:
+  - output/timeline.json   (cenas com texto, termo de busca e tempos)
   - output/narration.mp3   (áudio gerado pelo generate_audio.py)
   - output/subtitles.srt   (legendas geradas pelo generate_audio.py)
-  - output/script.json     (título, usado na thumbnail)
 
-Fundo: por padrão, gera um gradiente animado proceduralmente via ffmpeg
-(sem precisar de nenhuma chave de API nem banco de imagens externo).
-Se as variáveis PEXELS_API_KEY estiver definida, tenta baixar um clipe
-de banco de vídeo gratuito (Pexels) relacionado ao tema, como fundo
-em vez do gradiente — mas o pipeline funciona 100% sem isso.
+Para cada cena, busca uma foto real no Pexels (gratuito, precisa da
+variável PEXELS_API_KEY) relacionada ao "image_query" daquela cena, e
+aplica um efeito de zoom suave (Ken Burns) na duração exata da cena.
+
+Se o Pexels falhar ou a chave não estiver configurada, cai num fundo
+gerado proceduralmente (gradiente colorido, sem nenhuma dependência
+externa) — o pipeline nunca quebra por falta da chave, só fica menos
+bonito.
 """
 import json
 import os
@@ -19,80 +22,122 @@ import sys
 import urllib.parse
 import urllib.request
 
+from PIL import Image
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUTPUT_DIR = ROOT / "output"
+SCENES_DIR = OUTPUT_DIR / "scenes"
 
 WIDTH, HEIGHT = 1080, 1920
+UPSCALE_W, UPSCALE_H = 1620, 2880  # margem extra para o zoom não "estourar" a borda
+FPS = 25
 
 
-def get_audio_duration(audio_path: pathlib.Path) -> float:
-    result = subprocess.run(
-        [
-            "ffprobe", "-v", "error",
-            "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1",
-            str(audio_path),
-        ],
-        capture_output=True, text=True, check=True,
-    )
-    return float(result.stdout.strip())
-
-
-def try_download_pexels_clip(topic: str, dest: pathlib.Path) -> bool:
+def fetch_pexels_photo(query: str, dest_path: pathlib.Path) -> bool:
     api_key = os.environ.get("PEXELS_API_KEY")
     if not api_key:
         return False
     try:
-        query = urllib.parse.quote(topic.split(" ")[0:3] and " ".join(topic.split(" ")[:3]) or topic)
-        url = f"https://api.pexels.com/videos/search?query={query}&orientation=portrait&per_page=1"
+        q = urllib.parse.quote(query)
+        url = f"https://api.pexels.com/v1/search?query={q}&orientation=portrait&per_page=1"
         req = urllib.request.Request(url, headers={"Authorization": api_key})
         with urllib.request.urlopen(req, timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        videos = data.get("videos", [])
-        if not videos:
+        photos = data.get("photos", [])
+        if not photos:
+            print(f"[assemble_video] Pexels não achou foto para '{query}', usando fundo gerado.", file=sys.stderr)
             return False
-        video_files = videos[0]["video_files"]
-        # pega o arquivo de maior qualidade em retrato
-        best = max(video_files, key=lambda f: f.get("height", 0))
-        urllib.request.urlretrieve(best["link"], dest)
+        photo_url = photos[0]["src"]["large2x"]
+        urllib.request.urlretrieve(photo_url, dest_path)
         return True
-    except Exception as exc:  # qualquer falha aqui -> cai no fallback de gradiente
-        print(f"[assemble_video] Aviso: download do Pexels falhou ({exc}). Usando gradiente.", file=sys.stderr)
+    except Exception as exc:  # qualquer falha aqui -> cai no fallback procedural
+        print(f"[assemble_video] Aviso: Pexels falhou para '{query}' ({exc}). Usando fundo gerado.", file=sys.stderr)
         return False
 
 
-def build_background(duration: float, topic: str, bg_path: pathlib.Path) -> str:
-    """Retorna o caminho do vídeo de fundo pronto (com duração >= duration)."""
-    raw_clip = OUTPUT_DIR / "bg_raw.mp4"
-    if try_download_pexels_clip(topic, raw_clip):
-        # recorta/escala/faz loop do clipe baixado para preencher a duração e o formato vertical
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-stream_loop", "-1", "-i", str(raw_clip),
-                "-t", str(duration),
-                "-vf", f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,crop={WIDTH}:{HEIGHT}",
-                "-an", str(bg_path),
-            ],
-            check=True,
-        )
-        return str(bg_path)
+def make_fallback_image(seed: int, dest_path: pathlib.Path) -> None:
+    """Gradiente colorido simples, variando a cor por cena pela seed,
+    sem nenhuma dependência externa. Gera uma coluna de 1px de largura
+    com o degradê e estica horizontalmente — bem mais rápido que
+    pintar pixel a pixel em Python."""
+    import colorsys
 
-    # Fallback: gradiente animado gerado proceduralmente, sem nenhuma dependência externa
+    hue = (seed * 0.17) % 1.0
+    top = tuple(int(c * 255) for c in colorsys.hsv_to_rgb(hue, 0.55, 0.35))
+    bottom = tuple(int(c * 255) for c in colorsys.hsv_to_rgb(hue, 0.55, 0.12))
+
+    column = Image.new("RGB", (1, UPSCALE_H))
+    col_pixels = column.load()
+    for y in range(UPSCALE_H):
+        t = y / UPSCALE_H
+        col_pixels[0, y] = (
+            int(top[0] * (1 - t) + bottom[0] * t),
+            int(top[1] * (1 - t) + bottom[1] * t),
+            int(top[2] * (1 - t) + bottom[2] * t),
+        )
+
+    img = column.resize((UPSCALE_W, UPSCALE_H))
+    img.save(dest_path, quality=90)
+
+
+def build_scene_clip(image_path: pathlib.Path, duration: float, out_path: pathlib.Path, pattern_idx: int) -> None:
+    """Gera um clipe de vídeo (sem áudio) a partir de uma imagem estática,
+    com efeito de zoom suave (Ken Burns). Alterna entre zoom-in e
+    zoom-out conforme pattern_idx, para dar variedade entre cenas."""
+    n_frames = max(int(round(duration * FPS)), 1)
+
+    if pattern_idx % 2 == 0:
+        # zoom-in: começa normal e vai aproximando
+        zoom_expr = "min(zoom+0.0012,1.3)"
+    else:
+        # zoom-out: começa aproximado e vai afastando
+        zoom_expr = "if(eq(on,0),1.3,max(1.001,zoom-0.0012))"
+
+    x_expr = "iw/2-(iw/zoom/2)"
+    y_expr = "ih/2-(ih/zoom/2)"
+
+    vf = (
+        f"scale={UPSCALE_W}:{UPSCALE_H}:force_original_aspect_ratio=increase,"
+        f"crop={UPSCALE_W}:{UPSCALE_H},"
+        f"zoompan=z='{zoom_expr}':x='{x_expr}':y='{y_expr}':d={n_frames}:s={WIDTH}x{HEIGHT}:fps={FPS},"
+        f"format=yuv420p"
+    )
+
     subprocess.run(
         [
             "ffmpeg", "-y",
-            "-f", "lavfi",
-            "-i",
-            (
-                f"color=c=0x1a1a2e:s={WIDTH}x{HEIGHT}:d={duration}[base];"
-                f"[base]noise=alls=6:allf=t,hue=h=sin(2*PI*t/20)*30:s=1"
-            ),
+            "-loop", "1", "-i", str(image_path),
             "-t", str(duration),
-            str(bg_path),
+            "-vf", vf,
+            "-r", str(FPS),
+            "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+            str(out_path),
         ],
         check=True,
+        capture_output=True,
+        text=True,
     )
-    return str(bg_path)
+
+
+def concat_scenes(scene_paths: list[pathlib.Path], out_path: pathlib.Path) -> None:
+    list_file = OUTPUT_DIR / "concat_list.txt"
+    with open(list_file, "w", encoding="utf-8") as f:
+        for path in scene_paths:
+            # escapa aspas simples no caminho, exigido pelo formato do concat demuxer
+            escaped = str(path.resolve()).replace("'", "'\\''")
+            f.write(f"file '{escaped}'\n")
+
+    subprocess.run(
+        [
+            "ffmpeg", "-y",
+            "-f", "concat", "-safe", "0", "-i", str(list_file),
+            "-c", "copy",
+            str(out_path),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
 
 
 def burn_subtitles_and_audio(bg_path: str, audio_path: pathlib.Path, srt_path: pathlib.Path, out_path: pathlib.Path) -> None:
@@ -101,9 +146,7 @@ def burn_subtitles_and_audio(bg_path: str, audio_path: pathlib.Path, srt_path: p
         "OutlineColour=&H00000000,BorderStyle=3,Outline=2,"
         "Alignment=2,MarginV=120"
     )
-    # escapa o caminho para o filtro do ffmpeg (necessário no Windows e com caracteres especiais)
     srt_filter_path = str(srt_path).replace("\\", "/").replace(":", "\\:")
-
     vf = f"subtitles='{srt_filter_path}':force_style='{subtitle_style}'"
 
     subprocess.run(
@@ -118,29 +161,46 @@ def burn_subtitles_and_audio(bg_path: str, audio_path: pathlib.Path, srt_path: p
             str(out_path),
         ],
         check=True,
+        capture_output=True,
+        text=True,
     )
 
 
 def main() -> None:
-    script_path = OUTPUT_DIR / "script.json"
+    timeline_path = OUTPUT_DIR / "timeline.json"
     audio_path = OUTPUT_DIR / "narration.mp3"
     srt_path = OUTPUT_DIR / "subtitles.srt"
 
-    for required in (script_path, audio_path, srt_path):
+    for required in (timeline_path, audio_path, srt_path):
         if not required.exists():
             print(f"ERRO: {required} não encontrado. Rode os passos anteriores primeiro.", file=sys.stderr)
             sys.exit(1)
 
-    script_data = json.loads(script_path.read_text(encoding="utf-8"))
-    duration = get_audio_duration(audio_path)
-    print(f"[assemble_video] Duração do áudio: {duration:.1f}s")
+    timeline = json.loads(timeline_path.read_text(encoding="utf-8"))
+    SCENES_DIR.mkdir(parents=True, exist_ok=True)
 
-    bg_path = OUTPUT_DIR / "background.mp4"
-    build_background(duration + 1, script_data.get("topic", script_data["title"]), bg_path)
-    print(f"[assemble_video] Fundo pronto: {bg_path}")
+    scene_clip_paths = []
+    for scene in timeline:
+        idx = scene["index"]
+        duration = max(scene["end"] - scene["start"], 0.5)
+        image_path = SCENES_DIR / f"scene_{idx:03d}.jpg"
+        clip_path = SCENES_DIR / f"scene_{idx:03d}.mp4"
+
+        got_real_photo = fetch_pexels_photo(scene["image_query"], image_path)
+        if not got_real_photo:
+            make_fallback_image(idx, image_path)
+
+        print(f"[assemble_video] Cena {idx}: '{scene['image_query']}' ({duration:.1f}s)"
+              f" [{'foto real' if got_real_photo else 'fundo gerado'}]")
+        build_scene_clip(image_path, duration, clip_path, idx)
+        scene_clip_paths.append(clip_path)
+
+    concatenated_path = OUTPUT_DIR / "concatenated.mp4"
+    print(f"[assemble_video] Concatenando {len(scene_clip_paths)} cenas...")
+    concat_scenes(scene_clip_paths, concatenated_path)
 
     final_path = OUTPUT_DIR / "final.mp4"
-    burn_subtitles_and_audio(str(bg_path), audio_path, srt_path, final_path)
+    burn_subtitles_and_audio(str(concatenated_path), audio_path, srt_path, final_path)
     print(f"[assemble_video] Vídeo final salvo em {final_path}")
 
 

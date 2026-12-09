@@ -7,12 +7,17 @@ GitHub Actions, sem precisar do seu PC ligado.
 ## Como funciona
 
 ```
-generate_script.py   → sorteia um tema e gera roteiro (API Anthropic)
-generate_audio.py    → narração em voz (edge-tts, grátis) + legendas .srt
-assemble_video.py    → monta o vídeo final (fundo + legendas + áudio, via FFmpeg)
+generate_script.py   → sorteia um tema e gera roteiro em CENAS (API Anthropic)
+generate_audio.py    → narração em voz (edge-tts, grátis) + legendas .srt + timeline.json
+assemble_video.py    → busca 1 foto por cena (Pexels), aplica zoom (Ken Burns), concatena, queima legendas + áudio
 generate_thumbnail.py→ gera a thumbnail a partir do título
 upload_youtube.py    → sobe tudo para o YouTube
 ```
+
+O roteiro não é mais um bloco único de texto: a IA já divide em cenas
+(1-3 frases cada), e cada cena vem com um termo de busca de imagem em
+inglês. Isso é o que permite trocar a imagem de fundo junto com o que
+está sendo narrado, em vez de um fundo único e estático.
 
 O workflow `.github/workflows/publish.yml` roda essa sequência sozinho,
 3x por dia (ajustável), direto nos servidores do GitHub.
@@ -22,7 +27,7 @@ O workflow `.github/workflows/publish.yml` roda essa sequência sozinho,
 - Geração de roteiro: usa sua chave de API Anthropic (custo pequeno por vídeo, ~poucos centavos)
 - Narração (edge-tts) e montagem de vídeo (FFmpeg): **grátis**
 - Hospedagem/execução (GitHub Actions): **grátis** até 2.000 minutos/mês em repositório privado (mais que suficiente para alguns vídeos por dia)
-- Fundo de vídeo: gradiente gerado automaticamente (grátis) — ou, opcionalmente, clipes do Pexels se você adicionar uma chave gratuita
+- Fotos de fundo (Pexels): **grátis** (chave gratuita, sem cartão de crédito) — sem ela, cai num gradiente gerado por código (também grátis, mas bem menos interessante visualmente)
 
 ## Configuração (passo a passo)
 
@@ -54,9 +59,14 @@ Isso é feito **uma única vez**, manualmente, no seu computador:
    - `YOUTUBE_CLIENT_SECRET`
    - `YOUTUBE_REFRESH_TOKEN`
 
-### 3. (Opcional) Pexels para fundo de vídeo real em vez de gradiente
+### 3. Pexels, para o vídeo ter fotos reais em vez de gradiente (recomendado)
 
-Crie uma chave grátis em https://www.pexels.com/api/ e salve como secret `PEXELS_API_KEY`.
+Sem essa chave o pipeline ainda funciona, só que o fundo vira um gradiente colorido simples
+em vez de fotos — então vale a pena configurar:
+
+1. Acesse https://www.pexels.com/api/ e crie uma conta grátis (sem cartão de crédito)
+2. Copie a "API Key" que aparece no painel
+3. Salve como secret `PEXELS_API_KEY` no GitHub (mesmo caminho dos outros secrets)
 
 ### 4. (Opcional) Privacidade do vídeo publicado
 

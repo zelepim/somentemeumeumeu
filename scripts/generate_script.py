@@ -68,15 +68,27 @@ def generate_script(client: anthropic.Anthropic, topic: str, duration_seconds: i
     user_prompt = f"""Tema: {topic}
 
 Escreva um roteiro narrativo para um vídeo curto, com aproximadamente {words_target} palavras
-(para caber em ~{duration_seconds} segundos de narração falada).
+(para caber em ~{duration_seconds} segundos de narração falada), DIVIDIDO EM CENAS.
+
+Cada cena é uma frase ou grupo curto de frases (1-3 frases) que será narrado enquanto uma
+imagem de fundo correspondente aparece na tela. Para cada cena, além do texto narrado,
+dê um termo de busca de banco de imagens em INGLÊS (2-4 palavras, bem concreto e visual,
+ex: "ancient roman soldiers", "terracotta warriors excavation", "medieval castle ruins") —
+evite termos abstratos, prefira substantivos concretos e fotografáveis.
 
 Responda em JSON válido, sem markdown, no formato exato:
 {{
   "title": "título curto e chamativo para o vídeo (máx 80 caracteres)",
   "description": "descrição para o YouTube, 2-3 frases, incluindo 3-5 hashtags relevantes no final",
   "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"],
-  "narration": "o texto completo que será narrado, em um único bloco de texto corrido"
-}}"""
+  "scenes": [
+    {{"narration": "texto da primeira cena, 1-3 frases", "image_query": "termo de busca em inglês"}},
+    {{"narration": "texto da segunda cena, 1-3 frases", "image_query": "outro termo de busca em inglês"}}
+  ]
+}}
+
+Gere entre 5 e 10 cenas, cada uma com 1-3 frases. A soma de todas as narrations deve
+somar aproximadamente {words_target} palavras no total."""
 
     message = client.messages.create(
         model="claude-sonnet-5",
@@ -100,6 +112,14 @@ Responda em JSON válido, sem markdown, no formato exato:
         raw_text = raw_text.strip()
 
     data = json.loads(raw_text)
+
+    scenes = data.get("scenes")
+    if not scenes or not isinstance(scenes, list):
+        raise RuntimeError(f"Resposta da API não trouxe 'scenes' válido: {data!r}")
+    for scene in scenes:
+        if not scene.get("narration") or not scene.get("image_query"):
+            raise RuntimeError(f"Cena incompleta na resposta da API: {scene!r}")
+
     data["topic"] = topic
     data["generated_at"] = datetime.now(timezone.utc).isoformat()
     return data
@@ -124,9 +144,10 @@ def main() -> None:
     out_path = OUTPUT_DIR / "script.json"
     out_path.write_text(json.dumps(script_data, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    total_words = sum(len(s["narration"].split()) for s in script_data["scenes"])
     print(f"[generate_script] Roteiro salvo em {out_path}")
     print(f"[generate_script] Título: {script_data['title']}")
-    print(f"[generate_script] Palavras na narração: {len(script_data['narration'].split())}")
+    print(f"[generate_script] {len(script_data['scenes'])} cenas, {total_words} palavras no total")
 
 
 if __name__ == "__main__":
