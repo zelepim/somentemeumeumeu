@@ -108,11 +108,28 @@ def fetch_pexels_photo(query: str, dest_path: pathlib.Path) -> bool:
         return False
 
 
-def make_fallback_image(seed: int, dest_path: pathlib.Path) -> None:
-    """Gradiente colorido simples, variando a cor por cena pela seed,
-    sem nenhuma dependência externa. Gera uma coluna de 1px de largura
-    com o degradê e estica horizontalmente — bem mais rápido que
-    pintar pixel a pixel em Python."""
+def make_fallback_image(seed: int, dest_path: pathlib.Path, image_query: str = "", title: str = "") -> None:
+    """Fallback para quando nenhuma foto real foi encontrada.
+
+    Antes disso era um gradiente colorido liso (sem nenhum elemento visual),
+    que ficava feio e genérico demais num vídeo real (publicado sem querer
+    assim no TikTok). Agora reaproveita o gerador de cena isométrica 3D
+    (isometric_scene.py), que já escolhe automaticamente um "prop" (pessoa,
+    navio, castelo, moedas, etc.) a partir das palavras do image_query —
+    continua sem nenhuma dependência externa (tudo desenhado com Pillow),
+    só que produz uma imagem de verdade em vez de uma cor lisa.
+    """
+    try:
+        import isometric_scene
+
+        isometric_scene.render_scene_image(image_query or "curiosidade histórica", title, dest_path)
+        return
+    except Exception as exc:
+        print(f"[assemble_video] Aviso: fallback isométrico falhou ({exc}). Usando gradiente simples.", file=sys.stderr)
+
+    # fallback do fallback: se até o gerador isométrico falhar por algum
+    # motivo inesperado, ainda garante que uma imagem existe pro vídeo
+    # não quebrar — gradiente colorido simples, variando a cor pela seed.
     import colorsys
 
     hue = (seed * 0.17) % 1.0
@@ -253,6 +270,14 @@ def main() -> None:
     timeline = json.loads(timeline_path.read_text(encoding="utf-8"))
     SCENES_DIR.mkdir(parents=True, exist_ok=True)
 
+    video_title = ""
+    script_path = OUTPUT_DIR / "script.json"
+    if script_path.exists():
+        try:
+            video_title = json.loads(script_path.read_text(encoding="utf-8")).get("title", "")
+        except Exception:
+            pass
+
     scene_clip_paths = []
     for scene in timeline:
         idx = scene["index"]
@@ -266,7 +291,7 @@ def main() -> None:
         if not got_real_photo:
             got_real_photo = fetch_pexels_photo(scene["image_query"], image_path)
         if not got_real_photo:
-            make_fallback_image(idx, image_path)
+            make_fallback_image(idx, image_path, image_query=scene["image_query"], title=video_title)
 
         print(f"[assemble_video] Cena {idx}: '{scene['image_query']}' ({duration:.1f}s)"
               f" [{'foto real' if got_real_photo else 'fundo gerado'}]")
