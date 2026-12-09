@@ -1,0 +1,54 @@
+name: TikTok - trocar código de autorização por tokens (uso único)
+
+on:
+  workflow_dispatch:
+    inputs:
+      auth_code:
+        description: "Authorization code retornado pelo redirect do TikTok (URL-decoded)"
+        required: true
+        type: string
+      redirect_uri:
+        description: "Redirect URI usado no fluxo de autorização (deve ser idêntico)"
+        required: true
+        type: string
+        default: "https://zelepim.github.io/somentemeumeumeu/oauth-callback.html"
+
+jobs:
+  exchange:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trocar code por access_token/refresh_token
+        env:
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          AUTH_CODE: ${{ inputs.auth_code }}
+          REDIRECT_URI: ${{ inputs.redirect_uri }}
+        run: |
+          set -e
+          echo "Trocando authorization code por tokens..."
+          response=$(curl -s -X POST "https://open.tiktokapis.com/v2/oauth/token/" \
+            -H "Content-Type: application/x-www-form-urlencoded" \
+            -d "client_key=${TIKTOK_CLIENT_KEY}" \
+            -d "client_secret=${TIKTOK_CLIENT_SECRET}" \
+            -d "code=${AUTH_CODE}" \
+            -d "grant_type=authorization_code" \
+            -d "redirect_uri=${REDIRECT_URI}")
+          echo "Resposta da TikTok (sem os campos de token, por segurança no log):"
+          echo "$response" | python3 -c "
+          import json, sys
+          data = json.load(sys.stdin)
+          safe = {k: v for k, v in data.items() if k not in ('access_token', 'refresh_token')}
+          print(json.dumps(safe, indent=2, ensure_ascii=False))
+          "
+          echo "---"
+          echo "::warning::Os tokens abaixo são sensíveis. Copie-os e depois delete este log de run."
+          echo "$response" | python3 -c "
+          import json, sys
+          data = json.load(sys.stdin)
+          print('ACCESS_TOKEN=' + data.get('access_token', '(ausente)'))
+          print('REFRESH_TOKEN=' + data.get('refresh_token', '(ausente)'))
+          print('OPEN_ID=' + data.get('open_id', '(ausente)'))
+          print('SCOPE=' + data.get('scope', '(ausente)'))
+          print('EXPIRES_IN=' + str(data.get('expires_in', '(ausente)')))
+          print('REFRESH_EXPIRES_IN=' + str(data.get('refresh_expires_in', '(ausente)')))
+          "
