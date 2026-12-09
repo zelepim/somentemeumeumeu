@@ -85,7 +85,13 @@ Responda em JSON válido, sem markdown, no formato exato:
         messages=[{"role": "user", "content": user_prompt}],
     )
 
-    raw_text = message.content[0].text.strip()
+    # a resposta pode vir com um bloco de "pensamento" (thinking) antes do
+    # texto final, então procuramos especificamente o bloco de texto em vez
+    # de assumir que é sempre o primeiro item de content
+    text_blocks = [block.text for block in message.content if block.type == "text"]
+    if not text_blocks:
+        raise RuntimeError(f"Resposta da API não trouxe nenhum bloco de texto: {message.content!r}")
+    raw_text = text_blocks[0].strip()
     # remove possíveis cercas de código, caso o modelo adicione
     if raw_text.startswith("```"):
         raw_text = raw_text.strip("`")
