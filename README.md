@@ -123,7 +123,23 @@ costuma bloquear requisições vindas do GitHub Actions — por isso ele não é
 2. Copie a "API Key" que aparece no painel
 3. Salve como secret `PEXELS_API_KEY` no GitHub
 
-### 4. (Opcional) Privacidade do vídeo publicado
+### 4. (Opcional, pago) Narração com ElevenLabs em vez de edge-tts
+
+Por padrão a narração usa o edge-tts (gratuito, mas com vozes mais "robotizadas").
+Configurando os dois secrets abaixo, o pipeline passa a usar a API da ElevenLabs
+(vozes bem mais naturais/expressivas, custo de centavos por vídeo) — se a chave não
+estiver configurada, ou a chamada falhar por qualquer motivo, ele cai automaticamente
+de volta pro edge-tts gratuito, então nada quebra.
+
+1. Crie uma conta em https://elevenlabs.io (tem um plano de teste de US$1 no primeiro mês)
+2. Gere uma API key em Settings → API Keys, e salve como secret `ELEVENLABS_API_KEY`
+3. Escolha uma voz em português na Voice Library (ex.: "Yasmin Alves", "Paulo", "Scheila"
+   ou "Roberta") e clique em "Add to my voices"
+4. Pegue o **Voice ID** dessa voz (aparece na página da voz, ou via `GET
+   https://api.elevenlabs.io/v1/voices` com o header `xi-api-key`) e salve como secret
+   `ELEVENLABS_VOICE_ID`
+
+### 5. (Opcional) Privacidade do vídeo publicado
 
 Por padrão os vídeos sobem como **privados** (`private`), para você revisar antes de publicar de verdade.
 Quando estiver satisfeito com a qualidade, mude a privacidade:

@@ -17,9 +17,11 @@ Também gera:
 """
 import asyncio
 import json
+import os
 import pathlib
 import subprocess
 import sys
+import urllib.request
 
 import edge_tts
 import numpy as np
@@ -41,6 +43,57 @@ VOICE = "pt-BR-ThalitaNeural"
 
 # Quantas palavras aparecem por legenda de cada vez (estilo "legenda dinâmica")
 WORDS_PER_CAPTION = 3
+
+
+ELEVENLABS_MODEL = "eleven_multilingual_v2"  # modelo com melhor suporte a português
+
+
+def synthesize_elevenlabs(text: str, out_path: pathlib.Path) -> bool:
+    """Gera a narração via API da ElevenLabs (paga, vozes bem mais
+    naturais/expressivas que o edge-tts gratuito) quando
+    ELEVENLABS_API_KEY e ELEVENLABS_VOICE_ID estão configuradas (ver
+    README.md). Retorna False em qualquer falha — sem chave, chave
+    inválida, erro de rede, etc. — pro chamador cair no fallback
+    gratuito (edge-tts), seguindo o mesmo padrão de robustez do resto
+    do projeto: nenhum provedor externo pode quebrar o pipeline
+    sozinho."""
+    api_key = os.environ.get("ELEVENLABS_API_KEY")
+    voice_id = os.environ.get("ELEVENLABS_VOICE_ID")
+    if not api_key or not voice_id:
+        return False
+
+    try:
+        url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
+        payload = json.dumps({
+            "text": text,
+            "model_id": ELEVENLABS_MODEL,
+            "voice_settings": {
+                # stability mais baixa + style mais alto = entonação mais
+                # variada/expressiva (menos "robotizada"), foi exatamente
+                # o que o usuário pediu pra narração
+                "stability": 0.4,
+                "similarity_boost": 0.8,
+                "style": 0.6,
+                "use_speaker_boost": True,
+            },
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            url, data=payload, method="POST",
+            headers={
+                "xi-api-key": api_key,
+                "Content-Type": "application/json",
+                "Accept": "audio/mpeg",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            audio_bytes = resp.read()
+        if not audio_bytes:
+            raise RuntimeError("resposta vazia da API")
+        out_path.write_bytes(audio_bytes)
+        return True
+    except Exception as exc:
+        print(f"[generate_audio] Aviso: ElevenLabs falhou ({exc}) — usando edge-tts gratuito.", file=sys.stderr)
+        return False
 
 
 def format_srt_timestamp(seconds: float) -> str:
@@ -252,8 +305,11 @@ def main() -> None:
     srt_path = OUTPUT_DIR / "subtitles.srt"
     timeline_path = OUTPUT_DIR / "timeline.json"
 
-    print(f"[generate_audio] Gerando narração com a voz {VOICE}...")
-    asyncio.run(synthesize(full_narration, audio_path))
+    if synthesize_elevenlabs(full_narration, audio_path):
+        print("[generate_audio] Narração gerada via ElevenLabs.")
+    else:
+        print(f"[generate_audio] Gerando narração com a voz {VOICE} (edge-tts, gratuito)...")
+        asyncio.run(synthesize(full_narration, audio_path))
     print(f"[generate_audio] Áudio salvo em {audio_path}")
 
     duration = get_audio_duration(audio_path)

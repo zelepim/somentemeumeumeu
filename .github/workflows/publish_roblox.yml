@@ -45,6 +45,9 @@ jobs:
         run: python scripts/generate_script.py
 
       - name: Gerar narração e legendas
+        env:
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          ELEVENLABS_VOICE_ID: ${{ secrets.ELEVENLABS_VOICE_ID }}
         run: python scripts/generate_audio.py
 
       - name: Montar vídeo estilo Roblox
