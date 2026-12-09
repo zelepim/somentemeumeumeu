@@ -194,10 +194,13 @@ def concat_scenes(scene_paths: list[pathlib.Path], out_path: pathlib.Path) -> No
 
 
 def burn_subtitles_and_audio(bg_path: str, audio_path: pathlib.Path, srt_path: pathlib.Path, out_path: pathlib.Path) -> None:
+    # legenda curta (poucas palavras por vez, geradas em generate_audio.py)
+    # em vez de frases inteiras — testado visualmente: com frase inteira,
+    # o texto quebrava em várias linhas e cobria boa parte do vídeo
     subtitle_style = (
-        "FontName=Arial,FontSize=14,PrimaryColour=&H00FFFFFF,"
+        "FontName=Arial,FontSize=22,Bold=1,PrimaryColour=&H00FFFFFF,"
         "OutlineColour=&H00000000,BorderStyle=3,Outline=2,"
-        "Alignment=2,MarginV=120"
+        "Alignment=2,MarginV=180"
     )
     srt_filter_path = str(srt_path).replace("\\", "/").replace(":", "\\:")
     vf = f"subtitles='{srt_filter_path}':force_style='{subtitle_style}'"

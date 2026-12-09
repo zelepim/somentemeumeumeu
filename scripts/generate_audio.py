@@ -4,10 +4,16 @@ Converte o roteiro (dividido em cenas) em um único áudio narrado,
 usando edge-tts (gratuito, vozes neurais da Microsoft).
 
 Também gera:
-  - output/subtitles.srt  -> legendas por cena, para queimar no vídeo
-  - output/timeline.json  -> início/fim (em segundos) de cada cena,
+  - output/subtitles.srt  -> legendas PALAVRA-A-PALAVRA (poucas
+                             palavras por vez), sincronizadas com o
+                             tempo real da fala via transcrição do
+                             próprio áudio (faster-whisper)
+  - output/timeline.json  -> início/fim (em segundos) de cada CENA,
                              usado por assemble_video.py para saber
-                             quanto tempo cada imagem de fundo fica na tela
+                             quanto tempo cada imagem de fundo fica na
+                             tela (não precisa da mesma precisão
+                             palavra-a-palavra: estimativa proporcional
+                             por tamanho de texto é suficiente aqui)
 """
 import asyncio
 import json
@@ -23,6 +29,9 @@ OUTPUT_DIR = ROOT / "output"
 # Voz em português do Brasil, masculina. Alternativa feminina: pt-BR-FranciscaNeural
 VOICE = "pt-BR-AntonioNeural"
 
+# Quantas palavras aparecem por legenda de cada vez (estilo "legenda dinâmica")
+WORDS_PER_CAPTION = 3
+
 
 def format_srt_timestamp(seconds: float) -> str:
     millis = int(round(seconds * 1000))
@@ -36,7 +45,8 @@ async def synthesize(text: str, out_path: pathlib.Path) -> None:
     """Gera o arquivo de áudio narrado para o texto completo (todas as
     cenas concatenadas). A duração real é medida depois via ffprobe,
     em vez de depender de eventos do edge-tts que nem sempre vêm
-    preenchidos."""
+    preenchidos (foi exatamente isso que quebrou numa execução
+    anterior)."""
     communicate = edge_tts.Communicate(text, VOICE, rate="+0%")
     with open(out_path, "wb") as audio_file:
         async for chunk in communicate.stream():
@@ -57,21 +67,20 @@ def get_audio_duration(audio_path: pathlib.Path) -> float:
     return float(result.stdout.strip())
 
 
-def build_timeline_and_srt(scenes: list[dict], total_duration: float, srt_path: pathlib.Path) -> list[dict]:
-    """Distribui o tempo total do áudio entre as cenas, proporcional
-    ao tamanho (em caracteres) do texto de cada uma — simples e
-    suficiente para sincronizar legenda e imagem de fundo por cena."""
+def build_scene_timeline(scenes: list[dict], total_duration: float) -> list[dict]:
+    """Distribui o tempo total do áudio entre as CENAS (não palavras),
+    proporcional ao tamanho em caracteres do texto de cada uma — usado
+    só para saber quanto tempo cada imagem de fundo fica na tela, onde
+    um pequeno desalinhamento não é perceptível."""
     full_text = " ".join(s["narration"] for s in scenes)
     avg_per_char = total_duration / max(len(full_text), 1)
 
     timeline = []
-    srt_lines = []
     cursor_chars = 0
     for idx, scene in enumerate(scenes, start=1):
         start_time = cursor_chars * avg_per_char
-        cursor_chars += len(scene["narration"]) + 1  # +1 pelo espaço entre cenas
+        cursor_chars += len(scene["narration"]) + 1
         end_time = min(cursor_chars * avg_per_char, total_duration)
-
         timeline.append({
             "index": idx,
             "narration": scene["narration"],
@@ -79,14 +88,109 @@ def build_timeline_and_srt(scenes: list[dict], total_duration: float, srt_path: 
             "start": round(start_time, 3),
             "end": round(end_time, 3),
         })
-
-        srt_lines.append(str(idx))
-        srt_lines.append(f"{format_srt_timestamp(start_time)} --> {format_srt_timestamp(end_time)}")
-        srt_lines.append(scene["narration"].strip())
-        srt_lines.append("")
-
-    srt_path.write_text("\n".join(srt_lines), encoding="utf-8")
     return timeline
+
+
+def transcribe_word_timestamps(audio_path: pathlib.Path) -> list[dict]:
+    """Transcreve o áudio já gerado com faster-whisper para obter o
+    tempo real de início/fim de cada palavra falada. Isso é bem mais
+    confiável que os marcadores de palavra do edge-tts (já vimos eles
+    virem vazios numa execução anterior). Retorna lista vazia em
+    qualquer falha, para o chamador cair num fallback proporcional."""
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        print("[generate_audio] faster-whisper não disponível — "
+              "legendas vão usar estimativa proporcional em vez de tempo real.", file=sys.stderr)
+        return []
+
+    try:
+        model = WhisperModel("base", device="cpu", compute_type="int8")
+        segments, _ = model.transcribe(str(audio_path), language="pt", word_timestamps=True)
+        words = []
+        for segment in segments:
+            for w in segment.words or []:
+                word_text = (w.word or "").strip()
+                if word_text:
+                    words.append({"word": word_text, "start": w.start, "end": w.end})
+        return words
+    except Exception as exc:
+        print(f"[generate_audio] Aviso: transcrição falhou ({exc}) — "
+              f"legendas vão usar estimativa proporcional.", file=sys.stderr)
+        return []
+
+
+def build_word_level_timed_words(full_narration: str, audio_path: pathlib.Path, total_duration: float) -> list[dict]:
+    """Retorna uma lista de {"word", "start", "end"} para cada palavra
+    do roteiro ORIGINAL (não da transcrição), com os tempos reais
+    obtidos via transcrição do áudio quando possível.
+
+    Usamos o texto original (não o transcrito) para exibir na tela,
+    porque a transcrição pode errar acentuação/pontuação — só usamos
+    os TEMPOS da transcrição, mapeando por posição. Se a contagem de
+    palavras da transcrição vier muito diferente do roteiro original
+    (sinal de que algo saiu errado), descartamos e caímos no fallback
+    proporcional por caractere."""
+    original_words = full_narration.split()
+    if not original_words:
+        return []
+
+    whisper_words = transcribe_word_timestamps(audio_path)
+
+    count_diff = abs(len(whisper_words) - len(original_words))
+    tolerance = max(3, int(len(original_words) * 0.15))
+    if whisper_words and count_diff <= tolerance:
+        n = min(len(whisper_words), len(original_words))
+        timed = [
+            {"word": original_words[i], "start": whisper_words[i]["start"], "end": whisper_words[i]["end"]}
+            for i in range(n)
+        ]
+        # se a transcrição tiver vindo com menos palavras, cobre o resto
+        # proporcionalmente no tempo restante, para não perder texto
+        if n < len(original_words):
+            remaining = original_words[n:]
+            start = timed[-1]["end"] if timed else 0.0
+            per_word = (total_duration - start) / max(len(remaining), 1)
+            for i, word in enumerate(remaining):
+                timed.append({
+                    "word": word,
+                    "start": start + i * per_word,
+                    "end": start + (i + 1) * per_word,
+                })
+        print(f"[generate_audio] Sincronização palavra-a-palavra via transcrição: "
+              f"{len(whisper_words)} palavras reconhecidas.")
+        return timed
+
+    # fallback: distribui proporcionalmente por caractere (igual ao
+    # método antigo, só que por palavra em vez de por cena)
+    print("[generate_audio] Usando estimativa proporcional para as legendas "
+          "(transcrição indisponível ou contagem de palavras muito diferente).")
+    full_text = " ".join(original_words)
+    avg_per_char = total_duration / max(len(full_text), 1)
+    timed = []
+    cursor = 0
+    for word in original_words:
+        start = cursor * avg_per_char
+        cursor += len(word) + 1
+        end = min(cursor * avg_per_char, total_duration)
+        timed.append({"word": word, "start": start, "end": end})
+    return timed
+
+
+def build_caption_srt(timed_words: list[dict], srt_path: pathlib.Path, words_per_caption: int = WORDS_PER_CAPTION) -> None:
+    srt_lines = []
+    idx = 1
+    for i in range(0, len(timed_words), words_per_caption):
+        group = timed_words[i:i + words_per_caption]
+        start = group[0]["start"]
+        end = group[-1]["end"]
+        text = " ".join(w["word"] for w in group)
+        srt_lines.append(str(idx))
+        srt_lines.append(f"{format_srt_timestamp(start)} --> {format_srt_timestamp(end)}")
+        srt_lines.append(text)
+        srt_lines.append("")
+        idx += 1
+    srt_path.write_text("\n".join(srt_lines), encoding="utf-8")
 
 
 def main() -> None:
@@ -110,14 +214,20 @@ def main() -> None:
     duration = get_audio_duration(audio_path)
     print(f"[generate_audio] Duração real do áudio: {duration:.1f}s")
 
-    timeline = build_timeline_and_srt(scenes, duration, srt_path)
+    timeline = build_scene_timeline(scenes, duration)
+    timeline_path.write_text(json.dumps(timeline, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"[generate_audio] Timeline de {len(timeline)} cenas salva em {timeline_path}")
+
+    timed_words = build_word_level_timed_words(full_narration, audio_path, duration)
+    if not timed_words:
+        print("ERRO: não foi possível gerar nenhuma legenda.", file=sys.stderr)
+        sys.exit(1)
+
+    build_caption_srt(timed_words, srt_path)
     if srt_path.stat().st_size == 0:
         print("ERRO: legendas ficaram vazias — abortando antes de gerar um vídeo quebrado.", file=sys.stderr)
         sys.exit(1)
-
-    timeline_path.write_text(json.dumps(timeline, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"[generate_audio] Legendas salvas em {srt_path}")
-    print(f"[generate_audio] Timeline de {len(timeline)} cenas salva em {timeline_path}")
+    print(f"[generate_audio] Legendas salvas em {srt_path} ({len(timed_words)} palavras)")
 
 
 if __name__ == "__main__":
