@@ -22,6 +22,29 @@ está sendo narrado, em vez de um fundo único e estático.
 O workflow `.github/workflows/publish.yml` roda essa sequência sozinho,
 3x por dia (ajustável), direto nos servidores do GitHub.
 
+### Versão "estilo Roblox"
+
+Existe um segundo pipeline, em paralelo, que usa o MESMO roteiro e a
+MESMA narração/legenda, mas troca a parte visual: em vez de buscar
+fotos reais, desenha dois personagens blocados (estilo "Roblox
+storytime", aqueles vídeos de dois avatares sentados num banco contando
+uma história) e anima um balanço sutil + piscadas — gerado inteiramente
+em Python/Pillow, sem precisar de Blender nem do Roblox Studio (seria
+pesado demais pra rodar de graça no GitHub Actions).
+
+```
+roblox_character.py        → desenha o cenário (banco, céu, árvores) e os dois personagens blocados
+assemble_video_roblox.py   → renderiza alguns segundos de animação, repete em loop (ffmpeg) até cobrir o áudio, queima legenda+áudio
+```
+
+Workflow separado: `.github/workflows/publish_roblox.yml`, rodando em
+horários diferentes do pipeline com fotos reais, publicando como um
+vídeo à parte (título com sufixo " (Roblox)"). Usa as mesmas secrets
+já configuradas (não precisa configurar nada a mais).
+
+Para rodar localmente: `python scripts/assemble_video_roblox.py` depois
+dos dois primeiros passos (gera `output/final_roblox.mp4`).
+
 ## Custo
 
 - Geração de roteiro: usa sua chave de API Anthropic (custo pequeno por vídeo, ~poucos centavos)

@@ -4,6 +4,7 @@ Gera uma thumbnail simples (1280x720) a partir do título do roteiro,
 usando apenas Pillow (sem chamadas de API externas).
 """
 import json
+import os
 import pathlib
 import sys
 import textwrap
@@ -63,7 +64,10 @@ def main() -> None:
         draw.text((x, y), line, font=font, fill=TEXT_COLOR)
         y += line_height
 
-    out_path = OUTPUT_DIR / "thumbnail.png"
+    # THUMBNAIL_PATH permite gerar a thumbnail em outro arquivo (usado
+    # pelo pipeline Roblox, que roda em paralelo ao pipeline com fotos
+    # reais e não pode sobrescrever a thumbnail dele)
+    out_path = pathlib.Path(os.environ.get("THUMBNAIL_PATH") or (OUTPUT_DIR / "thumbnail.png"))
     img.save(out_path)
     print(f"[generate_thumbnail] Thumbnail salva em {out_path}")
 

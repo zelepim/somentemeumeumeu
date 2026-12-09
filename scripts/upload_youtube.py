@@ -59,9 +59,14 @@ def upload_video(youtube, video_path: pathlib.Path, thumbnail_path: pathlib.Path
     # então .get(..., "private") sozinho não pegaria esse caso
     privacy_status = os.environ.get("YOUTUBE_PRIVACY_STATUS") or "private"
 
+    # permite diferenciar o título do pipeline Roblox do pipeline com
+    # fotos reais (ex.: " (Roblox)") sem duplicar lógica de upload
+    title_suffix = os.environ.get("TITLE_SUFFIX") or ""
+    title = (script_data["title"] + title_suffix)[:100]
+
     body = {
         "snippet": {
-            "title": script_data["title"][:100],
+            "title": title,
             "description": script_data["description"],
             "tags": script_data.get("tags", []),
             "categoryId": "27",  # Educação
@@ -95,12 +100,16 @@ def upload_video(youtube, video_path: pathlib.Path, thumbnail_path: pathlib.Path
 
 
 def main() -> None:
+    # VIDEO_PATH/THUMBNAIL_PATH permitem reaproveitar este script para
+    # publicar a versão "estilo Roblox" (gerada por
+    # assemble_video_roblox.py em vez de assemble_video.py), que usa o
+    # mesmo roteiro mas arquivos de saída diferentes
     script_path = OUTPUT_DIR / "script.json"
-    video_path = OUTPUT_DIR / "final.mp4"
-    thumbnail_path = OUTPUT_DIR / "thumbnail.png"
+    video_path = pathlib.Path(os.environ.get("VIDEO_PATH") or (OUTPUT_DIR / "final.mp4"))
+    thumbnail_path = pathlib.Path(os.environ.get("THUMBNAIL_PATH") or (OUTPUT_DIR / "thumbnail.png"))
 
     if not script_path.exists() or not video_path.exists():
-        print("ERRO: output/script.json ou output/final.mp4 não encontrados.", file=sys.stderr)
+        print(f"ERRO: {script_path} ou {video_path} não encontrados.", file=sys.stderr)
         sys.exit(1)
 
     script_data = json.loads(script_path.read_text(encoding="utf-8"))

@@ -197,10 +197,21 @@ def burn_subtitles_and_audio(bg_path: str, audio_path: pathlib.Path, srt_path: p
     # legenda curta (poucas palavras por vez, geradas em generate_audio.py)
     # em vez de frases inteiras — testado visualmente: com frase inteira,
     # o texto quebrava em várias linhas e cobria boa parte do vídeo
+    #
+    # MarginV=30: o filtro "subtitles" do ffmpeg/libass usa por padrão
+    # uma resolução de script de 384x288 pra calcular a margem vertical
+    # (independente da resolução real do vídeo), então o valor aqui é
+    # multiplicado por ~6.67x (1920/288) na hora de desenhar. Testado
+    # visualmente nesta sessão, pixel a pixel: MarginV=180 (valor
+    # anterior) colocava a legenda no TERÇO SUPERIOR do vídeo, bem longe
+    # do rodapé, por causa dessa escala — não é um bug de quebra de
+    # linha, é esse fator de escala. MarginV=30 posiciona a legenda
+    # corretamente perto do rodapé (~200px de margem real num vídeo de
+    # 1920px de altura).
     subtitle_style = (
         "FontName=Arial,FontSize=22,Bold=1,PrimaryColour=&H00FFFFFF,"
         "OutlineColour=&H00000000,BorderStyle=3,Outline=2,"
-        "Alignment=2,MarginV=180"
+        "Alignment=2,MarginV=30"
     )
     srt_filter_path = str(srt_path).replace("\\", "/").replace(":", "\\:")
     vf = f"subtitles='{srt_filter_path}':force_style='{subtitle_style}'"
