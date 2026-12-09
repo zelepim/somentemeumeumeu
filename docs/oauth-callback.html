@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Autorização TikTok — código recebido</title>
+<style>
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    max-width: 700px;
+    margin: 60px auto;
+    padding: 0 20px;
+    line-height: 1.6;
+    color: #1a1a1a;
+    background: #fff;
+  }
+  h1 { font-size: 1.4em; }
+  .box {
+    background: #f4f4f4;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    padding: 16px;
+    word-break: break-all;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.95em;
+    margin: 16px 0;
+  }
+  .label { font-weight: 600; margin-top: 24px; }
+  button {
+    margin-top: 8px;
+    padding: 8px 14px;
+    border-radius: 6px;
+    border: 1px solid #ccc;
+    background: #fafafa;
+    cursor: pointer;
+  }
+  .error { color: #c0392b; }
+  .ok { color: #1a7f37; }
+</style>
+</head>
+<body>
+  <h1>Autorização do TikTok recebida</h1>
+  <p>Copie o valor abaixo e envie de volta na conversa com o Claude.</p>
+
+  <div class="label">Authorization code:</div>
+  <div class="box" id="code">(lendo...)</div>
+  <button onclick="copyCode()">Copiar código</button>
+
+  <div class="label">Erro (se houver):</div>
+  <div class="box" id="error">(nenhum)</div>
+
+  <div class="label">URL completa (caso precise):</div>
+  <div class="box" id="fullurl"></div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get("code");
+    const err = params.get("error");
+    const errDesc = params.get("error_description");
+
+    document.getElementById("fullurl").textContent = window.location.href;
+
+    const codeEl = document.getElementById("code");
+    if (code) {
+      codeEl.textContent = code;
+      codeEl.classList.add("ok");
+    } else {
+      codeEl.textContent = "(nenhum código encontrado na URL)";
+    }
+
+    const errEl = document.getElementById("error");
+    if (err) {
+      errEl.textContent = err + (errDesc ? " — " + errDesc : "");
+      errEl.classList.add("error");
+    }
+
+    function copyCode() {
+      if (code) {
+        navigator.clipboard.writeText(code).then(() => {
+          alert("Código copiado!");
+        });
+      }
+    }
+  </script>
+</body>
+</html>
