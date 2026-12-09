@@ -34,6 +34,34 @@ UPSCALE_W, UPSCALE_H = 1620, 2880  # margem extra para o zoom não "estourar" a 
 FPS = 25
 
 
+def fetch_openverse_photo(query: str, dest_path: pathlib.Path) -> bool:
+    """Openverse agrega vários bancos de imagem livres (Wikimedia Commons,
+    Flickr sob licença CC, museus, etc.) e não exige chave de API — tentamos
+    aqui primeiro porque Pixabay costuma bloquear (403) requisições vindas
+    de IPs de datacenter como os do GitHub Actions."""
+    try:
+        q = urllib.parse.quote(query)
+        url = f"https://api.openverse.org/v1/images/?q={q}&license_type=commercial&page_size=5"
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "auto-history-channel/1.0 (pipeline educacional de video, github actions)"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        results = data.get("results", [])
+        if not results:
+            print(f"[assemble_video] Openverse não achou foto para '{query}'.", file=sys.stderr)
+            return False
+        photo_url = results[0].get("url") or results[0].get("thumbnail")
+        if not photo_url:
+            return False
+        urllib.request.urlretrieve(photo_url, dest_path)
+        return True
+    except Exception as exc:
+        print(f"[assemble_video] Aviso: Openverse falhou para '{query}' ({exc}).", file=sys.stderr)
+        return False
+
+
 def fetch_pixabay_photo(query: str, dest_path: pathlib.Path) -> bool:
     api_key = os.environ.get("PIXABAY_API_KEY")
     if not api_key:
@@ -211,7 +239,9 @@ def main() -> None:
         image_path = SCENES_DIR / f"scene_{idx:03d}.jpg"
         clip_path = SCENES_DIR / f"scene_{idx:03d}.mp4"
 
-        got_real_photo = fetch_pixabay_photo(scene["image_query"], image_path)
+        got_real_photo = fetch_openverse_photo(scene["image_query"], image_path)
+        if not got_real_photo:
+            got_real_photo = fetch_pixabay_photo(scene["image_query"], image_path)
         if not got_real_photo:
             got_real_photo = fetch_pexels_photo(scene["image_query"], image_path)
         if not got_real_photo:

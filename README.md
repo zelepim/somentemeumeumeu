@@ -59,11 +59,13 @@ Isso é feito **uma única vez**, manualmente, no seu computador:
    - `YOUTUBE_CLIENT_SECRET`
    - `YOUTUBE_REFRESH_TOKEN`
 
-### 3. Pixabay ou Pexels, para o vídeo ter fotos reais em vez de gradiente (recomendado)
+### 3. Fotos reais em vez de gradiente (opcional, mas recomendado)
 
-Sem uma dessas chaves o pipeline ainda funciona, só que o fundo vira um gradiente colorido
-simples em vez de fotos — então vale a pena configurar pelo menos uma. O pipeline tenta o
-Pixabay primeiro e cai pro Pexels se o Pixabay falhar (ou vice-versa, se só tiver uma delas).
+O pipeline tenta, nessa ordem: **Openverse** (não precisa de chave nenhuma) → **Pixabay** →
+**Pexels** → gradiente gerado por código. Então, na maioria dos casos, você não precisa
+configurar nada aqui — só configure Pixabay/Pexels se quiser mais variedade de fotos ou se
+o Openverse não achar resultado bom pra algum tema específico. (O Pixabay, em particular,
+costuma bloquear requisições vindas do GitHub Actions — por isso ele não é mais a primeira opção.)
 
 **Pixabay** (normalmente libera conta na hora):
 1. Acesse https://pixabay.com/api/docs/ e crie uma conta grátis
