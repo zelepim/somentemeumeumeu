@@ -70,7 +70,8 @@ def claude(system, messages, max_tokens=16000, busca=False) -> str:
     kwargs = dict(model=MODELO, max_tokens=max_tokens, system=system, messages=list(messages))
     if busca:
         kwargs["tools"] = [{"type": "web_search_20250305", "name": "web_search", "max_uses": 6}]
-    for _ in range(4):  # "pause_turn": a busca pediu mais tempo; continua de onde parou
+    textos = []
+    for _ in range(6):  # "pause_turn": a busca pediu mais tempo; continua de onde parou
         try:
             with client.messages.stream(**kwargs) as s:
                 msg = s.get_final_message()
@@ -80,10 +81,13 @@ def claude(system, messages, max_tokens=16000, busca=False) -> str:
                 kwargs.pop("tools")
                 continue
             raise
+        textos.append("".join(b.text for b in msg.content if b.type == "text"))
         if msg.stop_reason == "pause_turn":
             kwargs["messages"] = kwargs["messages"] + [{"role": "assistant", "content": msg.content}]
             continue
-        return "".join(b.text for b in msg.content if b.type == "text")
+        if msg.stop_reason == "max_tokens":
+            log(f"Aviso: resposta cortada no limite de {max_tokens} tokens.")
+        return "".join(textos)
     raise RuntimeError("O Claude não terminou a resposta.")
 
 
@@ -98,7 +102,24 @@ def json_da_resposta(texto: str) -> dict:
     try:
         return json.loads(bloco(texto, "json"))
     except ValueError:
-        return json.loads(texto[texto.find("{"): texto.rfind("}") + 1])
+        ini, fim = texto.find("{"), texto.rfind("}")
+        if ini < 0 or fim <= ini:
+            raise ValueError("Resposta sem JSON.")
+        return json.loads(texto[ini: fim + 1])
+
+
+def pedir_json(system, messages, texto, max_tokens=16000) -> dict:
+    """Lê o JSON da resposta; se não vier (ou vier quebrado), mostra no log o
+    que veio e pede de novo só o bloco JSON, sem ferramentas."""
+    try:
+        return json_da_resposta(texto)
+    except ValueError as exc:
+        log(f"Resposta sem JSON válido ({exc}). Início: {texto[:300]!r} ... Fim: {texto[-300:]!r}")
+    msgs = list(messages) + [
+        {"role": "assistant", "content": texto.strip() or "(sem texto)"},
+        {"role": "user", "content": "Responda agora SOMENTE com o bloco ```json``` completo, no formato pedido, sem nenhum texto fora dele."},
+    ]
+    return json_da_resposta(claude(system, msgs, max_tokens=max_tokens))
 
 
 def doc(nome: str, caminho: pathlib.Path, cache=False) -> dict:
@@ -172,8 +193,9 @@ Regras:
 
 Responda com UM bloco ```json``` exatamente neste formato:
 {FORMATO_ROTEIRO}"""
-    texto = claude(system, [{"role": "user", "content": user}], max_tokens=8000, busca=True)
-    return json_da_resposta(texto), system, user
+    msgs = [{"role": "user", "content": user}]
+    texto = claude(system, msgs, max_tokens=12000, busca=True)
+    return pedir_json(system, msgs, texto, max_tokens=8000), system, user
 
 
 def ajustar_tamanho(system, user, roteiro, dur, alvo_s):
@@ -183,7 +205,7 @@ def ajustar_tamanho(system, user, roteiro, dur, alvo_s):
         {"role": "assistant", "content": "```json\n" + json.dumps(roteiro, ensure_ascii=False) + "\n```"},
         {"role": "user", "content": f"A narração gerada durou {dur:.0f} s, fora do intervalo de {DUR_MIN} a {DUR_MAX} s. Reescreva SÓ a narração com {palavras} palavras (alvo {alvo_s} s), mantendo o gancho, os fatos confirmados e a pergunta final. Devolva o JSON completo no mesmo formato."},
     ]
-    return json_da_resposta(claude(system, msgs, max_tokens=8000))
+    return pedir_json(system, msgs, claude(system, msgs, max_tokens=8000), max_tokens=8000)
 
 
 # ---------------------------------------------------------------- storyboard
@@ -229,9 +251,13 @@ frases.json (tempo de cada frase da narração, em segundos):
 Responda com DOIS blocos, nesta ordem:
 1. ```markdown``` com o plano-animacao.md: uma tabela com uma linha por frase (Frase | A ideia vira... | O que se MOVE | O que FLUI | O que se TRANSFORMA | Quem FAZ | Cenário e plano), nenhuma célula vazia.
 2. ```json``` com o storyboard.json COMPLETO (versao, titulo, formato 1080x1920 30 fps, duracao, audio, palavras, legendas, ambiente, cenas)."""
-    texto = claude(system, [{"role": "user", "content": user}], max_tokens=48000)
-    plano = bloco(texto, "markdown")
-    sb = json_da_resposta(texto)
+    msgs = [{"role": "user", "content": user}]
+    texto = claude(system, msgs, max_tokens=48000)
+    try:
+        plano = bloco(texto, "markdown")
+    except ValueError:
+        plano = "(plano de animação não veio na resposta)"
+    sb = pedir_json(system, msgs, texto, max_tokens=48000)
     return system, user, texto, plano, sb, duracao
 
 
@@ -267,7 +293,7 @@ def corrigir(system, user, sb_atual, pedido, max_tokens=48000):
         {"role": "assistant", "content": "```json\n" + json.dumps(sb_atual, ensure_ascii=False) + "\n```"},
         {"role": "user", "content": pedido + "\nDevolva o storyboard.json COMPLETO corrigido num único bloco ```json```."},
     ]
-    return json_da_resposta(claude(system, msgs, max_tokens=max_tokens))
+    return pedir_json(system, msgs, claude(system, msgs, max_tokens=max_tokens), max_tokens=max_tokens)
 
 
 def validar_e_corrigir(system, user, sb, pasta, slug, roteiro, duracao, audio, tentativas=4):
@@ -336,7 +362,7 @@ Se houver problemas VISÍVEIS, responda com ```json
     msgs = [{"role": "user", "content": user},
             {"role": "assistant", "content": "Storyboard pronto."},
             {"role": "user", "content": conteudo}]
-    return json_da_resposta(claude(system, msgs, max_tokens=48000))
+    return pedir_json(system, msgs, claude(system, msgs, max_tokens=48000), max_tokens=48000)
 
 
 # ---------------------------------------------------------------- render

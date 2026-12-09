@@ -36,6 +36,9 @@ OUTPUT_DIR = pathlib.Path(os.environ.get("OUTPUT_DIR") or "output")
 TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/"
 CREATOR_INFO_URL = "https://open.tiktokapis.com/v2/post/publish/creator_info/query/"
 INIT_URL = "https://open.tiktokapis.com/v2/post/publish/video/init/"
+# Modo "rascunho": o vídeo vai para a caixa de entrada do TikTok e o dono da
+# conta conclui a postagem no app (pode ser pública mesmo sem app auditado).
+INBOX_INIT_URL = "https://open.tiktokapis.com/v2/post/publish/inbox/video/init/"
 STATUS_URL = "https://open.tiktokapis.com/v2/post/publish/status/fetch/"
 
 # Ordem de preferência de privacidade. Enquanto o app não passa pela
@@ -155,6 +158,22 @@ def init_direct_post(access_token: str, title: str, video_size: int, privacy_lev
     result = _post_json(INIT_URL, payload, access_token=access_token)
     if result.get("error", {}).get("code") != "ok":
         raise RuntimeError(f"Falha ao iniciar publicação: {result}")
+    return result["data"]
+
+
+def _source_info(video_size: int) -> dict:
+    if video_size <= MAX_SINGLE_CHUNK_BYTES:
+        chunk_size, total = video_size, 1
+    else:
+        chunk_size = CHUNK_SIZE_FOR_LARGE_VIDEOS
+        total = video_size // chunk_size + (1 if video_size % chunk_size else 0)
+    return {"source": "FILE_UPLOAD", "video_size": video_size, "chunk_size": chunk_size, "total_chunk_count": total}
+
+
+def init_inbox_upload(access_token: str, video_size: int) -> dict:
+    result = _post_json(INBOX_INIT_URL, {"source_info": _source_info(video_size)}, access_token=access_token)
+    if result.get("error", {}).get("code") != "ok":
+        raise RuntimeError(f"Falha ao iniciar envio para a caixa de entrada: {result}")
     return result["data"]
 
 
@@ -327,6 +346,23 @@ def main() -> None:
         token_data = refresh_access_token(client_key, client_secret, refresh_token)
         access_token = token_data["access_token"]
         new_refresh_token = token_data.get("refresh_token", refresh_token)
+
+        modo = (os.environ.get("TIKTOK_MODO") or "direto").strip().lower()
+        if modo == "rascunho":
+            video_size = video_path.stat().st_size
+            print(f"[upload_tiktok] Enviando para a caixa de entrada do TikTok (rascunho, {video_size} bytes)...")
+            init_data = init_inbox_upload(access_token, video_size)
+            upload_video_file(init_data["upload_url"], video_path, video_size)
+            status_data = poll_status(access_token, init_data["publish_id"])
+            status = status_data.get("status")
+            if status in ("SEND_TO_USER_INBOX", "PUBLISH_COMPLETE"):
+                print("[upload_tiktok] Rascunho entregue: abra a notificação na caixa de entrada do TikTok e toque em Postar.")
+                print(f"[upload_tiktok] Legenda sugerida: {title}")
+            else:
+                print(f"[upload_tiktok] Aviso: status do rascunho não confirmado ({status}): {status_data.get('fail_reason')}", file=sys.stderr)
+            if new_refresh_token != refresh_token and update_refresh_token_secret(new_refresh_token):
+                print("[upload_tiktok] Secret TIKTOK_REFRESH_TOKEN atualizado para o próximo run.")
+            return
 
         print("[upload_tiktok] Consultando informações do criador...")
         creator_info = query_creator_info(access_token)

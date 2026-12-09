@@ -91,6 +91,9 @@ jobs:
           GH_PAT_FOR_SECRETS: ${{ secrets.GH_PAT_FOR_SECRETS }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           VIDEO_PATH: output/final_3d.mp4
+          # "direto" = posta sozinho (privado até o app ser aprovado);
+          # "rascunho" = vai pra caixa de entrada do TikTok e você toca em Postar (pode ser público)
+          TIKTOK_MODO: direto
         run: python -u scripts/upload_tiktok.py
 
       - name: Guardar o projeto no zelepim-pack-3d (roteiro, storyboard, voz, capa)
