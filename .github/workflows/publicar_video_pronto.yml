@@ -28,6 +28,14 @@ on:
         description: "private | unlisted | public"
         required: false
         default: "public"
+      youtube:
+        description: "Publicar no YouTube? (sim/nao)"
+        required: false
+        default: "sim"
+      tiktok:
+        description: "Publicar no TikTok? (sim/nao)"
+        required: false
+        default: "sim"
 
 jobs:
   publicar:
@@ -56,6 +64,7 @@ jobs:
           json.dump(dados, open("output/script.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
           PY
       - name: Publicar no YouTube
+        if: ${{ inputs.youtube == 'sim' }}
         env:
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
@@ -65,7 +74,7 @@ jobs:
           THUMBNAIL_PATH: ${{ inputs.capa_path }}
         run: python -u scripts/upload_youtube.py
       - name: Publicar no TikTok
-        if: always()
+        if: ${{ always() && inputs.tiktok == 'sim' }}
         env:
           TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
           TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
