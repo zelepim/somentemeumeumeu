@@ -139,7 +139,44 @@ de volta pro edge-tts gratuito, então nada quebra.
    https://api.elevenlabs.io/v1/voices` com o header `xi-api-key`) e salve como secret
    `ELEVENLABS_VOICE_ID`
 
-### 5. (Opcional) Privacidade do vídeo publicado
+### 5. (Opcional) Publicação automática no TikTok
+
+Além do YouTube, o pipeline também publica no TikTok via **Content Posting API**
+(Direct Post), reaproveitando o mesmo vídeo final. Resumo do setup (feito uma vez):
+
+1. Crie um app em https://developers.tiktok.com, adicione os produtos **Login Kit**
+   e **Content Posting API** (com Direct Post habilitado)
+2. Configure uma Privacy Policy URL e Terms of Service URL (pode usar GitHub Pages
+   do próprio repositório — veja a pasta `docs/`) e verifique as URLs
+3. Cadastre um **Redirect URI** no Login Kit (ex.: uma página estática que mostre o
+   parâmetro `code` da query string — veja `docs/oauth-callback.html`)
+4. Enquanto o app não passa pela auditoria da TikTok, use a aba **Sandbox** (com um
+   Target user cadastrado) pra testar — posts via app não auditado saem como privados
+5. Faça o login OAuth uma única vez abrindo a URL de autorização
+   (`https://www.tiktok.com/v2/auth/authorize/?client_key=...&scope=user.info.basic,video.publish,video.upload&response_type=code&redirect_uri=...`)
+   e pegue o `code` retornado
+6. Troque esse `code` pelos tokens — o workflow utilitário
+   `.github/workflows/tiktok_oauth_exchange.yml` (`workflow_dispatch`) faz essa troca
+   usando os secrets `TIKTOK_CLIENT_KEY`/`TIKTOK_CLIENT_SECRET`, já que a chamada
+   precisa de acesso à internet que o ambiente de desenvolvimento pode não ter
+7. Salve os secrets `TIKTOK_CLIENT_KEY`, `TIKTOK_CLIENT_SECRET` e
+   `TIKTOK_REFRESH_TOKEN` (o valor retornado pela troca acima)
+
+**Importante — refresh token rotativo:** a cada renovação de `access_token`, a TikTok
+invalida o `refresh_token` anterior e emite um novo (válido por 180 dias a partir do
+uso). Por isso, depois de cada publicação, `upload_tiktok.py` tenta reescrever
+sozinho o secret `TIKTOK_REFRESH_TOKEN` do repositório usando a API do GitHub — para
+isso funcionar, crie um **Personal Access Token** (classic, escopo `repo`) e salve
+como secret `GH_PAT_FOR_SECRETS`. Sem esse PAT, a publicação ainda funciona
+normalmente, mas o `refresh_token` salvo fica desatualizado e o próximo run vai
+falhar ao tentar renovar — nesse caso, repita o fluxo de login OAuth (passos 5–7)
+pra gerar um token novo.
+
+Como as outras integrações do projeto, qualquer falha no TikTok (token expirado,
+app ainda não auditado, etc.) é tratada como não-fatal: o pipeline continua e
+publica no YouTube normalmente mesmo que o TikTok falhe.
+
+### 6. (Opcional) Privacidade do vídeo publicado
 
 Por padrão os vídeos sobem como **privados** (`private`), para você revisar antes de publicar de verdade.
 Quando estiver satisfeito com a qualidade, mude a privacidade:

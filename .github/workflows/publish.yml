@@ -60,6 +60,18 @@ jobs:
           YOUTUBE_PRIVACY_STATUS: ${{ secrets.YOUTUBE_PRIVACY_STATUS }}
         run: python scripts/upload_youtube.py
 
+      - name: Instalar PyNaCl (necessário para o TikTok atualizar o próprio refresh token)
+        run: pip install pynacl
+
+      - name: Publicar no TikTok
+        env:
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          GH_PAT_FOR_SECRETS: ${{ secrets.GH_PAT_FOR_SECRETS }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python scripts/upload_tiktok.py
+
       - name: Sincronizar com o remoto antes de salvar o histórico
         # evita falha de "non-fast-forward" caso o branch tenha recebido
         # commits novos (ex: alguém editando o código) enquanto este

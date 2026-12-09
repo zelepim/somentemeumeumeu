@@ -68,6 +68,19 @@ jobs:
           TITLE_SUFFIX: " (3D)"
         run: python scripts/upload_youtube.py
 
+      - name: Instalar PyNaCl (necessário para o TikTok atualizar o próprio refresh token)
+        run: pip install pynacl
+
+      - name: Publicar no TikTok
+        env:
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          GH_PAT_FOR_SECRETS: ${{ secrets.GH_PAT_FOR_SECRETS }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          VIDEO_PATH: "output/final_isometric.mp4"
+        run: python scripts/upload_tiktok.py
+
       - name: Sincronizar com o remoto antes de salvar o histórico
         run: git pull --rebase origin main
         continue-on-error: true
