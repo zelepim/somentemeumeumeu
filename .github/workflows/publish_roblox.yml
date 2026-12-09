@@ -11,9 +11,8 @@ name: Gerar e publicar vídeo estilo Roblox
 # mesmos minutos de Actions nem publicar dois vídeos ao mesmo tempo.
 
 on:
-  schedule:
-    - cron: "0 15 * * *"  # 11:00 UTC-4
-    - cron: "0 3 * * *"   # 23:00 UTC-4
+  # Agendamento desligado: o canal agora usa só o pipeline de vídeos 3D (publish_3d.yml).
+  # Continua disponível para rodar manualmente pelo botão "Run workflow".
   workflow_dispatch: {}
 
 jobs:

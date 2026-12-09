@@ -1,12 +1,8 @@
 name: Gerar e publicar vídeo automático
 
 on:
-  schedule:
-    # roda 3x por dia (08:00, 14:00, 20:00 UTC-4 == 12:00, 18:00, 00:00 UTC)
-    # ajuste à vontade: cron é sempre em UTC
-    - cron: "0 12 * * *"
-    - cron: "0 18 * * *"
-    - cron: "0 0 * * *"
+  # Agendamento desligado: o canal agora usa só o pipeline de vídeos 3D (publish_3d.yml).
+  # Continua disponível para rodar manualmente pelo botão "Run workflow".
   workflow_dispatch: {}  # permite rodar manualmente pelo botão "Run workflow" no GitHub
 
 jobs:

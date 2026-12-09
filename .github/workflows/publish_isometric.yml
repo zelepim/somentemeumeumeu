@@ -10,9 +10,8 @@ name: Gerar e publicar vídeo infográfico 3D isométrico
 # Roda em horários diferentes dos outros dois workflows.
 
 on:
-  schedule:
-    - cron: "0 9 * * *"   # 05:00 UTC-4
-    - cron: "0 21 * * *"  # 17:00 UTC-4
+  # Agendamento desligado: o canal agora usa só o pipeline de vídeos 3D (publish_3d.yml).
+  # Continua disponível para rodar manualmente pelo botão "Run workflow".
   workflow_dispatch: {}
 
 jobs:
