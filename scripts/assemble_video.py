@@ -5,14 +5,15 @@ Monta o vídeo final (vertical, 1080x1920) a partir de:
   - output/narration.mp3   (áudio gerado pelo generate_audio.py)
   - output/subtitles.srt   (legendas geradas pelo generate_audio.py)
 
-Para cada cena, busca uma foto real no Pexels (gratuito, precisa da
-variável PEXELS_API_KEY) relacionada ao "image_query" daquela cena, e
-aplica um efeito de zoom suave (Ken Burns) na duração exata da cena.
+Para cada cena, busca uma foto real relacionada ao "image_query"
+daquela cena — tenta Pixabay primeiro (PIXABAY_API_KEY), depois
+Pexels (PEXELS_API_KEY) — e aplica um efeito de zoom suave (Ken
+Burns) na duração exata da cena.
 
-Se o Pexels falhar ou a chave não estiver configurada, cai num fundo
-gerado proceduralmente (gradiente colorido, sem nenhuma dependência
-externa) — o pipeline nunca quebra por falta da chave, só fica menos
-bonito.
+Se nenhuma das duas estiver configurada ou ambas falharem, cai num
+fundo gerado proceduralmente (gradiente colorido, sem nenhuma
+dependência externa) — o pipeline nunca quebra por falta de chave,
+só fica menos bonito.
 """
 import json
 import os
@@ -31,6 +32,30 @@ SCENES_DIR = OUTPUT_DIR / "scenes"
 WIDTH, HEIGHT = 1080, 1920
 UPSCALE_W, UPSCALE_H = 1620, 2880  # margem extra para o zoom não "estourar" a borda
 FPS = 25
+
+
+def fetch_pixabay_photo(query: str, dest_path: pathlib.Path) -> bool:
+    api_key = os.environ.get("PIXABAY_API_KEY")
+    if not api_key:
+        return False
+    try:
+        q = urllib.parse.quote(query)
+        url = (
+            f"https://pixabay.com/api/?key={api_key}&q={q}"
+            "&image_type=photo&orientation=vertical&safesearch=true&per_page=3"
+        )
+        with urllib.request.urlopen(url, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        hits = data.get("hits", [])
+        if not hits:
+            print(f"[assemble_video] Pixabay não achou foto para '{query}'.", file=sys.stderr)
+            return False
+        photo_url = hits[0]["largeImageURL"]
+        urllib.request.urlretrieve(photo_url, dest_path)
+        return True
+    except Exception as exc:
+        print(f"[assemble_video] Aviso: Pixabay falhou para '{query}' ({exc}).", file=sys.stderr)
+        return False
 
 
 def fetch_pexels_photo(query: str, dest_path: pathlib.Path) -> bool:
@@ -186,7 +211,9 @@ def main() -> None:
         image_path = SCENES_DIR / f"scene_{idx:03d}.jpg"
         clip_path = SCENES_DIR / f"scene_{idx:03d}.mp4"
 
-        got_real_photo = fetch_pexels_photo(scene["image_query"], image_path)
+        got_real_photo = fetch_pixabay_photo(scene["image_query"], image_path)
+        if not got_real_photo:
+            got_real_photo = fetch_pexels_photo(scene["image_query"], image_path)
         if not got_real_photo:
             make_fallback_image(idx, image_path)
 

@@ -59,14 +59,21 @@ Isso é feito **uma única vez**, manualmente, no seu computador:
    - `YOUTUBE_CLIENT_SECRET`
    - `YOUTUBE_REFRESH_TOKEN`
 
-### 3. Pexels, para o vídeo ter fotos reais em vez de gradiente (recomendado)
+### 3. Pixabay ou Pexels, para o vídeo ter fotos reais em vez de gradiente (recomendado)
 
-Sem essa chave o pipeline ainda funciona, só que o fundo vira um gradiente colorido simples
-em vez de fotos — então vale a pena configurar:
+Sem uma dessas chaves o pipeline ainda funciona, só que o fundo vira um gradiente colorido
+simples em vez de fotos — então vale a pena configurar pelo menos uma. O pipeline tenta o
+Pixabay primeiro e cai pro Pexels se o Pixabay falhar (ou vice-versa, se só tiver uma delas).
 
+**Pixabay** (normalmente libera conta na hora):
+1. Acesse https://pixabay.com/api/docs/ e crie uma conta grátis
+2. Copie a "API Key" que aparece no painel da sua conta
+3. Salve como secret `PIXABAY_API_KEY` no GitHub
+
+**Pexels** (alternativa — às vezes pausa a emissão de chaves novas temporariamente):
 1. Acesse https://www.pexels.com/api/ e crie uma conta grátis (sem cartão de crédito)
 2. Copie a "API Key" que aparece no painel
-3. Salve como secret `PEXELS_API_KEY` no GitHub (mesmo caminho dos outros secrets)
+3. Salve como secret `PEXELS_API_KEY` no GitHub
 
 ### 4. (Opcional) Privacidade do vídeo publicado
 

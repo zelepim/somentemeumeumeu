@@ -42,6 +42,7 @@ jobs:
 
       - name: Montar vídeo
         env:
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
         run: python scripts/assemble_video.py
 
