@@ -25,6 +25,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from assemble_video import (  # reaproveita o que já existe
+    FPS,
     HEIGHT,
     OUTPUT_DIR,
     SCENES_DIR,
@@ -35,7 +36,11 @@ from assemble_video import (  # reaproveita o que já existe
 from assemble_video_roblox import loop_clip_to_duration  # reaproveita o helper de "esticar" o loop
 from isometric_scene import render_scene_frames
 
-FRAMES_FPS = 15
+# Usa o MESMO fps do resto do pipeline (25) — não só por consistência:
+# o TikTok rejeita vídeo com frame rate "estranho"/baixo demais
+# (erro "frame_rate_check_failed"), então não dá pra economizar
+# renderizando a 15fps como numa primeira tentativa.
+FRAMES_FPS = FPS
 LOOP_SECONDS = 4.0  # igual ao PACE_PERIOD_S do isometric_scene.py (ida-e-volta completa)
 
 
