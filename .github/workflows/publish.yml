@@ -71,7 +71,7 @@ jobs:
           TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
           GH_PAT_FOR_SECRETS: ${{ secrets.GH_PAT_FOR_SECRETS }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: python scripts/upload_tiktok.py
+        run: python -u scripts/upload_tiktok.py
 
       - name: Sincronizar com o remoto antes de salvar o histórico
         # evita falha de "non-fast-forward" caso o branch tenha recebido

@@ -55,6 +55,13 @@ MAX_SINGLE_CHUNK_BYTES = 64 * 1000 * 1000  # 64MB, limite de chunk único
 CHUNK_SIZE_FOR_LARGE_VIDEOS = 50 * 1000 * 1000  # 50MB por chunk em vídeos grandes
 
 
+def _read_http_error_body(exc: urllib.error.HTTPError) -> str:
+    try:
+        return exc.read().decode("utf-8", errors="replace")
+    except Exception:
+        return "(sem corpo de resposta)"
+
+
 def _post_json(url: str, payload: dict, access_token: str | None = None, timeout: int = 60) -> dict:
     headers = {"Content-Type": "application/json; charset=UTF-8"}
     if access_token:
@@ -62,8 +69,12 @@ def _post_json(url: str, payload: dict, access_token: str | None = None, timeout
     req = urllib.request.Request(
         url, data=json.dumps(payload).encode("utf-8"), method="POST", headers=headers
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = _read_http_error_body(exc)
+        raise RuntimeError(f"HTTP {exc.code} ao chamar {url}: {body}") from None
 
 
 def _post_form(url: str, fields: dict, timeout: int = 60) -> dict:
@@ -76,8 +87,12 @@ def _post_form(url: str, fields: dict, timeout: int = 60) -> dict:
         method="POST",
         headers={"Content-Type": "application/x-www-form-urlencoded"},
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        body = _read_http_error_body(exc)
+        raise RuntimeError(f"HTTP {exc.code} ao chamar {url}: {body}") from None
 
 
 def refresh_access_token(client_key: str, client_secret: str, refresh_token: str) -> dict:
@@ -166,8 +181,12 @@ def upload_video_file(upload_url: str, video_path: pathlib.Path, video_size: int
                     "Content-Range": f"bytes {offset}-{last_byte}/{video_size}",
                 },
             )
-            with urllib.request.urlopen(req, timeout=300) as resp:
-                resp.read()
+            try:
+                with urllib.request.urlopen(req, timeout=300) as resp:
+                    resp.read()
+            except urllib.error.HTTPError as exc:
+                body = _read_http_error_body(exc)
+                raise RuntimeError(f"HTTP {exc.code} ao enviar chunk do vídeo: {body}") from None
             offset += len(chunk_bytes)
 
 

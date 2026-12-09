@@ -81,7 +81,7 @@ jobs:
           GH_PAT_FOR_SECRETS: ${{ secrets.GH_PAT_FOR_SECRETS }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           VIDEO_PATH: "output/final_roblox.mp4"
-        run: python scripts/upload_tiktok.py
+        run: python -u scripts/upload_tiktok.py
 
       - name: Sincronizar com o remoto antes de salvar o histórico
         run: git pull --rebase origin main
