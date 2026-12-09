@@ -47,8 +47,12 @@ FPS = 30
 client = anthropic.Anthropic()
 
 
+_INICIO = datetime.datetime.now()
+
+
 def log(msg: str) -> None:
-    print(f"[video3d] {msg}", flush=True)
+    minutos = (datetime.datetime.now() - _INICIO).total_seconds() / 60
+    print(f"[video3d {minutos:5.1f} min] {msg}", flush=True)
 
 
 def ler(p) -> str:
@@ -288,7 +292,7 @@ frases.json (tempo de cada frase da narração, em segundos):
 
 Responda com DOIS blocos, nesta ordem:
 1. ```markdown``` com o plano-animacao.md: uma tabela com uma linha por frase (Frase | A ideia vira... | O que se MOVE | O que FLUI | O que se TRANSFORMA | Quem FAZ | Cenário e plano), nenhuma célula vazia.
-2. ```json``` com o storyboard.json COMPLETO (versao, titulo, formato 1080x1920 30 fps, duracao, audio, palavras, legendas, ambiente, cenas)."""
+2. ```json``` com o storyboard.json COMPLETO (versao, titulo, formato 1080x1920 30 fps, duracao, audio, palavras, legendas, ambiente, cenas), em JSON compacto (sem indentação nem quebras de linha), para a resposta sair mais rápido."""
     msgs = [{"role": "user", "content": user}]
     texto = claude(system, msgs, max_tokens=64000, pensar=8000)
     try:
@@ -325,13 +329,33 @@ def salvar_sb(pasta, sb):
     (pasta / "storyboard.json").write_text(json.dumps(sb, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 
-def corrigir(system, user, sb_atual, pedido, max_tokens=64000):
+FORMATO_PATCH = """Devolva SÓ o que muda, num único bloco ```json``` compacto, neste formato:
+{"cenas": {"<número da cena, começando em 1>": { ...a cena COMPLETA corrigida... }}, "geral": { ...campos de topo alterados (opcional)... }}
+Cenas que não mudam ficam de fora. Mantenha inicio/fim de cada cena, salvo se o erro for de tempo."""
+
+
+def aplicar_patch(sb: dict, resp: dict) -> dict:
+    if isinstance(resp.get("cenas"), list):  # veio o storyboard inteiro
+        return resp
+    sb = json.loads(json.dumps(sb))
+    for k, cena in (resp.get("cenas") or {}).items():
+        i = int(k) - 1
+        if 0 <= i < len(sb["cenas"]) and isinstance(cena, dict):
+            sb["cenas"][i] = cena
+    for k, v in (resp.get("geral") or {}).items():
+        if k != "cenas":
+            sb[k] = v
+    return sb
+
+
+def corrigir(system, user, sb_atual, pedido, max_tokens=24000):
     msgs = [
         {"role": "user", "content": user},
-        {"role": "assistant", "content": "```json\n" + json.dumps(sb_atual, ensure_ascii=False) + "\n```"},
-        {"role": "user", "content": pedido + "\nDevolva o storyboard.json COMPLETO corrigido num único bloco ```json```."},
+        {"role": "assistant", "content": "```json\n" + json.dumps(sb_atual, ensure_ascii=False, separators=(",", ":")) + "\n```"},
+        {"role": "user", "content": pedido + "\n" + FORMATO_PATCH},
     ]
-    return pedir_json(system, msgs, claude(system, msgs, max_tokens=max_tokens, pensar=3000), max_tokens=max_tokens)
+    resp = pedir_json(system, msgs, claude(system, msgs, max_tokens=max_tokens, pensar=3000), max_tokens=max_tokens)
+    return aplicar_patch(sb_atual, resp)
 
 
 def validar_e_corrigir(system, user, sb, pasta, slug, roteiro, duracao, audio, tentativas=4):
@@ -388,19 +412,20 @@ def revisar_quadros(system, user, sb, pasta):
 
 Storyboard atual:
 ```json
-{json.dumps(sb, ensure_ascii=False)}
+{json.dumps(sb, ensure_ascii=False, separators=(",", ":"))}
 ```
 
 Se tudo estiver bom, responda só com ```json
 {{"aprovado": true}}
 ```
 Se houver problemas VISÍVEIS, responda com ```json
-{{"aprovado": false, "problemas": ["cena 3: ..."], "storyboard": {{ ...storyboard COMPLETO corrigido... }}}}
-```"""})
+{{"aprovado": false, "problemas": ["cena 3: ..."], "cenas": {{"3": {{ ...a cena 3 COMPLETA corrigida... }}}}}}
+```
+Corrija só cenas com problema VISÍVEL; as outras ficam de fora."""})
     msgs = [{"role": "user", "content": user},
             {"role": "assistant", "content": "Storyboard pronto."},
             {"role": "user", "content": conteudo}]
-    return pedir_json(system, msgs, claude(system, msgs, max_tokens=64000, pensar=3000), max_tokens=64000)
+    return pedir_json(system, msgs, claude(system, msgs, max_tokens=24000, pensar=3000), max_tokens=24000)
 
 
 # ---------------------------------------------------------------- render
@@ -533,11 +558,12 @@ def main():
         log(f"Quadros de conferência (rodada {rodada + 1})...")
         render_quadros(slug)
         rev = revisar_quadros(system, user, sb, pasta)
-        if rev.get("aprovado") or not rev.get("storyboard"):
+        if rev.get("aprovado") or not (rev.get("cenas") or rev.get("storyboard")):
             log("Revisão visual: aprovado.")
             break
         log("Revisão visual: " + "; ".join(rev.get("problemas", []))[:800])
-        sb, _ = validar_e_corrigir(system, user, rev["storyboard"], pasta, slug, roteiro, duracao, audio)
+        corrigido = rev["storyboard"] if isinstance(rev.get("storyboard"), dict) else aplicar_patch(sb, rev)
+        sb, _ = validar_e_corrigir(system, user, corrigido, pasta, slug, roteiro, duracao, audio)
 
     log("Render final (em paralelo)...")
     video = render_final(slug, pasta, duracao, audio)
