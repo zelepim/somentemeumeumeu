@@ -1,0 +1,63 @@
+name: Voz ElevenLabs (narração com tempo por palavra)
+
+# Gera a narração de um texto com a voz do ElevenLabs (endpoint with-timestamps)
+# e devolve a resposta (áudio + tempo de cada caractere) como artefato.
+# Usado pelo pack de vídeos 3D para gerar a voz sem precisar da chave no computador.
+
+on:
+  workflow_dispatch:
+    inputs:
+      texto:
+        description: "Texto exato a ser narrado"
+        required: true
+      voice_id:
+        description: "ID da voz do ElevenLabs"
+        required: true
+      model_id:
+        description: "Modelo"
+        required: false
+        default: "eleven_multilingual_v2"
+      velocidade:
+        description: "Velocidade da fala"
+        required: false
+        default: "1.0"
+
+jobs:
+  tts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Gerar voz
+        env:
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          TEXTO: ${{ inputs.texto }}
+          VOICE_ID: ${{ inputs.voice_id }}
+          MODEL_ID: ${{ inputs.model_id }}
+          VELOCIDADE: ${{ inputs.velocidade }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+          body = {
+              "text": os.environ["TEXTO"],
+              "model_id": os.environ["MODEL_ID"],
+              "voice_settings": {"stability": 0.5, "similarity_boost": 0.75, "style": 0.0,
+                                 "use_speaker_boost": True, "speed": float(os.environ["VELOCIDADE"])},
+          }
+          url = f"https://api.elevenlabs.io/v1/text-to-speech/{os.environ['VOICE_ID']}/with-timestamps?output_format=mp3_44100_128"
+          req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                       headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"], "Content-Type": "application/json"})
+          try:
+              with urllib.request.urlopen(req, timeout=300) as r:
+                  data = r.read()
+          except urllib.error.HTTPError as e:
+              print("ElevenLabs respondeu", e.code, e.read()[:400].decode(errors="replace"))
+              raise SystemExit(1)
+          j = json.loads(data)
+          os.makedirs("saida", exist_ok=True)
+          open("saida/resposta.json", "wb").write(data)
+          print("OK: caracteres alinhados =", len(j.get("alignment", {}).get("characters", [])))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tts-resposta
+          path: saida/resposta.json
+          retention-days: 3
