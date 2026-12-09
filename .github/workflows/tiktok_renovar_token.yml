@@ -1,0 +1,31 @@
+name: TikTok - renovar token (sem postar)
+
+# Renova o acesso ao TikTok e salva o refresh_token novo no secret
+# TIKTOK_REFRESH_TOKEN (precisa do secret GH_PAT_FOR_SECRETS).
+# Não publica nada. Roda toda semana para o token nunca vencer, e pode ser
+# disparado na mão para testar a configuração. Se ficar vermelho, o login
+# do TikTok precisa ser refeito.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 13 * * 1"  # segundas, 10:41 em Brasília
+
+jobs:
+  renovar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar PyNaCl (criptografia do secret)
+        run: pip install pynacl
+      - name: Renovar token do TikTok
+        env:
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          GH_PAT_FOR_SECRETS: ${{ secrets.GH_PAT_FOR_SECRETS }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python -u scripts/upload_tiktok.py --so-renovar

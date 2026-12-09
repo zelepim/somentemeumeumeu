@@ -252,7 +252,49 @@ def update_refresh_token_secret(new_refresh_token: str) -> bool:
     return True
 
 
+def renovar_somente() -> int:
+    """Só renova o token (sem publicar nada) e salva o refresh_token novo no
+    secret. Usado pelo workflow tiktok_renovar_token.yml para testar a
+    configuração e manter o token sempre válido. Retorna o código de saída
+    (diferente de 0 quando o token está inválido, pra run ficar vermelha)."""
+    client_key = os.environ.get("TIKTOK_CLIENT_KEY")
+    client_secret = os.environ.get("TIKTOK_CLIENT_SECRET")
+    refresh_token = os.environ.get("TIKTOK_REFRESH_TOKEN")
+    if not client_key or not client_secret or not refresh_token:
+        print("[upload_tiktok] ERRO: TIKTOK_CLIENT_KEY/CLIENT_SECRET/REFRESH_TOKEN não configurados.", file=sys.stderr)
+        return 1
+    try:
+        token_data = refresh_access_token(client_key, client_secret, refresh_token)
+    except Exception as exc:
+        print(
+            f"[upload_tiktok] ERRO: o refresh_token atual não funciona mais ({exc}). "
+            "Refaça o login do TikTok (oauth-callback) e rode o workflow de troca de código.",
+            file=sys.stderr,
+        )
+        return 1
+    new_refresh_token = token_data.get("refresh_token", refresh_token)
+    dias = int(token_data.get("refresh_expires_in", 0)) // 86400
+    print(f"[upload_tiktok] Token renovado. O refresh_token vale por mais ~{dias} dias.")
+    if new_refresh_token == refresh_token:
+        print("[upload_tiktok] O TikTok devolveu o mesmo refresh_token; nada a salvar.")
+        return 0
+    try:
+        salvo = update_refresh_token_secret(new_refresh_token)
+    except urllib.error.HTTPError as exc:
+        dica = " O token GH_PAT_FOR_SECRETS precisa da permissão 'Secrets: Read and write' neste repositório." if exc.code in (401, 403, 404) else ""
+        print(f"[upload_tiktok] ERRO: o GitHub recusou salvar o secret (HTTP {exc.code}).{dica}", file=sys.stderr)
+        return 1
+    if salvo:
+        print("[upload_tiktok] Secret TIKTOK_REFRESH_TOKEN atualizado.")
+        return 0
+    print("[upload_tiktok] ERRO: não consegui salvar o refresh_token novo (veja o aviso acima).", file=sys.stderr)
+    return 1
+
+
 def main() -> None:
+    if "--so-renovar" in sys.argv:
+        sys.exit(renovar_somente())
+
     client_key = os.environ.get("TIKTOK_CLIENT_KEY")
     client_secret = os.environ.get("TIKTOK_CLIENT_SECRET")
     refresh_token = os.environ.get("TIKTOK_REFRESH_TOKEN")

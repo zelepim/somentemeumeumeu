@@ -1,5 +1,10 @@
 name: TikTok - trocar código de autorização por tokens (uso único)
 
+# Troca o "code" do login do TikTok (página oauth-callback.html) por tokens.
+# Se o secret GH_PAT_FOR_SECRETS existir, o refresh_token vai DIRETO para o
+# secret TIKTOK_REFRESH_TOKEN e nada sensível aparece no log. Sem o PAT, ele
+# é impresso no log para cópia manual (apague a run depois).
+
 on:
   workflow_dispatch:
     inputs:
@@ -17,38 +22,54 @@ jobs:
   exchange:
     runs-on: ubuntu-latest
     steps:
-      - name: Trocar code por access_token/refresh_token
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar PyNaCl (criptografia do secret)
+        run: pip install pynacl
+      - name: Trocar code por tokens
         env:
           TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
           TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          GH_PAT_FOR_SECRETS: ${{ secrets.GH_PAT_FOR_SECRETS }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
           AUTH_CODE: ${{ inputs.auth_code }}
           REDIRECT_URI: ${{ inputs.redirect_uri }}
         run: |
-          set -e
-          echo "Trocando authorization code por tokens..."
-          response=$(curl -s -X POST "https://open.tiktokapis.com/v2/oauth/token/" \
-            -H "Content-Type: application/x-www-form-urlencoded" \
-            -d "client_key=${TIKTOK_CLIENT_KEY}" \
-            -d "client_secret=${TIKTOK_CLIENT_SECRET}" \
-            -d "code=${AUTH_CODE}" \
-            -d "grant_type=authorization_code" \
-            -d "redirect_uri=${REDIRECT_URI}")
-          echo "Resposta da TikTok (sem os campos de token, por segurança no log):"
-          echo "$response" | python3 -c "
-          import json, sys
-          data = json.load(sys.stdin)
-          safe = {k: v for k, v in data.items() if k not in ('access_token', 'refresh_token')}
-          print(json.dumps(safe, indent=2, ensure_ascii=False))
-          "
-          echo "---"
-          echo "::warning::Os tokens abaixo são sensíveis. Copie-os e depois delete este log de run."
-          echo "$response" | python3 -c "
-          import json, sys
-          data = json.load(sys.stdin)
-          print('ACCESS_TOKEN=' + data.get('access_token', '(ausente)'))
-          print('REFRESH_TOKEN=' + data.get('refresh_token', '(ausente)'))
-          print('OPEN_ID=' + data.get('open_id', '(ausente)'))
-          print('SCOPE=' + data.get('scope', '(ausente)'))
-          print('EXPIRES_IN=' + str(data.get('expires_in', '(ausente)')))
-          print('REFRESH_EXPIRES_IN=' + str(data.get('refresh_expires_in', '(ausente)')))
-          "
+          python3 -u - <<'PY'
+          import json, os, sys, urllib.parse, urllib.request, urllib.error
+          sys.path.insert(0, "scripts")
+          from upload_tiktok import update_refresh_token_secret
+
+          campos = urllib.parse.urlencode({
+              "client_key": os.environ["TIKTOK_CLIENT_KEY"],
+              "client_secret": os.environ["TIKTOK_CLIENT_SECRET"],
+              "code": os.environ["AUTH_CODE"],
+              "grant_type": "authorization_code",
+              "redirect_uri": os.environ["REDIRECT_URI"],
+          }).encode()
+          req = urllib.request.Request("https://open.tiktokapis.com/v2/oauth/token/", data=campos,
+                                       headers={"Content-Type": "application/x-www-form-urlencoded"})
+          try:
+              data = json.loads(urllib.request.urlopen(req, timeout=60).read())
+          except urllib.error.HTTPError as e:
+              print("TikTok respondeu", e.code, e.read()[:400].decode(errors="replace"))
+              sys.exit(1)
+
+          seguro = {k: v for k, v in data.items() if k not in ("access_token", "refresh_token")}
+          print("Resposta (sem tokens):", json.dumps(seguro, ensure_ascii=False))
+          rt = data.get("refresh_token")
+          if not rt:
+              print("ERRO: a resposta não trouxe refresh_token (o code pode ter expirado ou já ter sido usado).")
+              sys.exit(1)
+
+          if os.environ.get("GH_PAT_FOR_SECRETS"):
+              if update_refresh_token_secret(rt):
+                  print("OK: secret TIKTOK_REFRESH_TOKEN salvo direto, sem expor no log.")
+                  sys.exit(0)
+              sys.exit(1)
+
+          print("::warning::GH_PAT_FOR_SECRETS não existe: o token sai no log abaixo. Copie para o secret e apague esta run.")
+          print("REFRESH_TOKEN=" + rt)
+          PY
