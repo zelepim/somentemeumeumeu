@@ -513,6 +513,7 @@ def main():
         "title": roteiro["titulo"][:100],
         "description": descricao_youtube(roteiro),
         "tags": roteiro.get("tags", [])[:15],
+        "tiktok_caption": (roteiro["titulo"] + " " + " ".join(roteiro.get("hashtags", [])))[:2200],
         "topic": tema,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
 

@@ -336,7 +336,9 @@ def main() -> None:
         try:
             script_data = json.loads(script_path.read_text(encoding="utf-8"))
             base_title = script_data.get("title", "").strip()
-            if base_title:
+            if script_data.get("tiktok_caption"):
+                title = script_data["tiktok_caption"].strip()
+            elif base_title:
                 title = f"{base_title} #curiosidades #historia #shorts"
         except Exception as exc:
             print(f"[upload_tiktok] Aviso: não li o título do script.json ({exc}), usando título padrão.", file=sys.stderr)
@@ -358,6 +360,13 @@ def main() -> None:
             if status in ("SEND_TO_USER_INBOX", "PUBLISH_COMPLETE"):
                 print("[upload_tiktok] Rascunho entregue: abra a notificação na caixa de entrada do TikTok e toque em Postar.")
                 print(f"[upload_tiktok] Legenda sugerida: {title}")
+                resumo = os.environ.get("GITHUB_STEP_SUMMARY")
+                if resumo:
+                    with open(resumo, "a", encoding="utf-8") as f:
+                        f.write("## TikTok: vídeo na sua caixa de entrada\n\n"
+                                "Abra o TikTok, toque na notificação do rascunho, cole a legenda abaixo, "
+                                "escolha **Todos** em quem pode ver e toque em **Postar**.\n\n"
+                                f"```\n{title}\n```\n")
             else:
                 print(f"[upload_tiktok] Aviso: status do rascunho não confirmado ({status}): {status_data.get('fail_reason')}", file=sys.stderr)
             if new_refresh_token != refresh_token and update_refresh_token_secret(new_refresh_token):

@@ -82,4 +82,5 @@ jobs:
           GH_PAT_FOR_SECRETS: ${{ secrets.GH_PAT_FOR_SECRETS }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           VIDEO_PATH: ${{ inputs.video_path }}
+          TIKTOK_MODO: rascunho
         run: python -u scripts/upload_tiktok.py
