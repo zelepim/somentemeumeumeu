@@ -1,0 +1,505 @@
+#!/usr/bin/env python3
+"""
+Cria um vídeo 3D completo com o pack de vídeos 3D (repositório privado
+zelepim/pack-3d, clonado em ./pack), seguindo o AGENTE.md do pack, sem
+nenhuma intervenção:
+
+  tema (lista do canal, sem repetir) → roteiro com pesquisa na web (Claude)
+  → voz ElevenLabs com tempo por palavra (tools/voz.mjs do pack)
+  → plano de animação + storyboard.json (Claude) → validador do pack
+  → quadros de conferência revisados por visão (Claude) → render final
+  em paralelo → capa → metadados de postagem.
+
+Saídas para os passos de publicação: output/final_3d.mp4,
+output/capa_3d.png e output/script.json (título, descrição, tags).
+Também escreve o slug do projeto em $GITHUB_OUTPUT (slug=...).
+
+Variáveis: ANTHROPIC_API_KEY, ELEVENLABS_API_KEY (obrigatórias);
+PACK_DIR (padrão ./pack), CLAUDE_MODEL, ASSUNTO_3D (força um assunto),
+CHROME_PATH.
+"""
+import datetime
+import json
+import os
+import pathlib
+import random
+import re
+import shutil
+import subprocess
+import sys
+import unicodedata
+
+import anthropic
+from PIL import Image, ImageDraw
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+PACK = pathlib.Path(os.environ.get("PACK_DIR") or ROOT / "pack").resolve()
+OUT = ROOT / "output"
+DATA = ROOT / "data"
+TEMAS = DATA / "temas_3d.json"
+USADOS = DATA / "assuntos_3d_usados.json"
+MODELO = os.environ.get("CLAUDE_MODEL") or "claude-sonnet-5"
+
+DUR_MIN, DUR_MAX = 61, 118          # segundos de narração aceitos (60 s a 2 min)
+PALAVRAS_POR_SEG = 2.4              # medido com a voz do canal no ElevenLabs
+FPS = 30
+
+client = anthropic.Anthropic()
+
+
+def log(msg: str) -> None:
+    print(f"[video3d] {msg}", flush=True)
+
+
+def ler(p) -> str:
+    return pathlib.Path(p).read_text(encoding="utf-8")
+
+
+def run(cmd, check=True, cwd=PACK):
+    r = subprocess.run(cmd, cwd=cwd, text=True, capture_output=True)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"Falhou: {' '.join(map(str, cmd))}\n{r.stdout[-3000:]}\n{r.stderr[-3000:]}")
+    return r
+
+
+# ---------------------------------------------------------------- Claude
+
+def claude(system, messages, max_tokens=16000, busca=False) -> str:
+    """Chama o Claude (streaming) e devolve o texto final. Com busca=True,
+    usa a ferramenta de busca na web do próprio Claude para conferir fatos."""
+    kwargs = dict(model=MODELO, max_tokens=max_tokens, system=system, messages=list(messages))
+    if busca:
+        kwargs["tools"] = [{"type": "web_search_20250305", "name": "web_search", "max_uses": 6}]
+    for _ in range(4):  # "pause_turn": a busca pediu mais tempo; continua de onde parou
+        try:
+            with client.messages.stream(**kwargs) as s:
+                msg = s.get_final_message()
+        except anthropic.BadRequestError as exc:
+            if busca and "tools" in kwargs:
+                log(f"Aviso: busca na web indisponível ({exc}); seguindo sem ela.")
+                kwargs.pop("tools")
+                continue
+            raise
+        if msg.stop_reason == "pause_turn":
+            kwargs["messages"] = kwargs["messages"] + [{"role": "assistant", "content": msg.content}]
+            continue
+        return "".join(b.text for b in msg.content if b.type == "text")
+    raise RuntimeError("O Claude não terminou a resposta.")
+
+
+def bloco(texto: str, lang: str) -> str:
+    achados = re.findall(rf"```{lang}\s*\n(.*?)\n```", texto, re.S)
+    if not achados:
+        raise ValueError(f"Resposta sem bloco ```{lang}```: {texto[:400]}")
+    return achados[-1]
+
+
+def json_da_resposta(texto: str) -> dict:
+    try:
+        return json.loads(bloco(texto, "json"))
+    except ValueError:
+        return json.loads(texto[texto.find("{"): texto.rfind("}") + 1])
+
+
+def doc(nome: str, caminho: pathlib.Path, cache=False) -> dict:
+    b = {"type": "text", "text": f"<arquivo nome=\"{nome}\">\n{ler(caminho)}\n</arquivo>"}
+    if cache:
+        b["cache_control"] = {"type": "ephemeral"}
+    return b
+
+
+# ---------------------------------------------------------------- tema
+
+def escolher_tema():
+    temas = json.loads(ler(TEMAS))
+    usados = json.loads(ler(USADOS)) if USADOS.exists() else []
+    contagem = {t: 0 for t in temas}
+    for u in usados:
+        if u.get("tema") in contagem:
+            contagem[u["tema"]] += 1
+    menor = min(contagem.values())
+    tema = random.choice([t for t, c in contagem.items() if c == menor])
+    return tema, [u["assunto"] for u in usados]
+
+
+def slugify(s: str) -> str:
+    s = unicodedata.normalize("NFD", s).encode("ascii", "ignore").decode()
+    s = re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+    return s[:40].strip("-") or "video"
+
+
+# ---------------------------------------------------------------- roteiro
+
+FORMATO_ROTEIRO = """{
+  "assunto": "assunto específico em poucas palavras (ex.: Torre de Pisa: a pausa que salvou a torre)",
+  "slug": "nome-curto-sem-acentos",
+  "titulo": "título do vídeo, até 60 caracteres, curiosidade sem spoiler",
+  "gancho_tela": "texto do gancho na tela, MAIÚSCULAS, até 28 caracteres",
+  "pergunta_tela": "pergunta final na tela, MAIÚSCULAS, até 30 caracteres",
+  "narracao": "texto falado completo, UMA frase por linha",
+  "descricao": "1ª linha: promessa/pergunta do vídeo. 2ª: contexto em uma frase.",
+  "hashtags": ["#shorts", "#historia", "#curiosidades"],
+  "tags": ["palavra-chave 1", "palavra-chave 2"],
+  "comentario_fixado": "a mesma pergunta do final + convite para comentar",
+  "fontes": [{"afirmacao": "fato usado no roteiro", "fonte": "nome do site/artigo", "url": "https://..."}],
+  "evitado": "o que você descartou por não conseguir confirmar"
+}"""
+
+
+def escrever_roteiro(tema, usados, alvo_s, forcado=None):
+    palavras = round(alvo_s * PALAVRAS_POR_SEG)
+    system = [
+        {"type": "text", "text": "Você é o roteirista do canal descrito em canal.json e segue à risca o AGENTE.md e o roteiro-viral.md do pack de vídeos 3D. Escreve em português do Brasil."},
+        doc("AGENTE.md", PACK / "AGENTE.md"),
+        doc("docs/roteiro-viral.md", PACK / "docs/roteiro-viral.md"),
+        doc("catalog/RESUMO.md", PACK / "catalog/RESUMO.md"),
+        doc("config/canal.json", PACK / "config/canal.json", cache=True),
+    ]
+    pedido = (
+        f"Assunto pedido: {forcado}\n" if forcado else
+        f"Tema da vez (da lista do canal): {tema}\n"
+        "Escolha UM assunto específico, real e verificável dentro desse tema.\n"
+    )
+    user = f"""{pedido}
+Assuntos que o canal JÁ fez (não repita nem faça variação muito parecida):
+{json.dumps(usados, ensure_ascii=False)}
+
+Regras:
+1. O assunto precisa poder ser MOSTRADO em animação 3D simples com o catálogo do pack (obras, máquinas, construções, terra, água, fogo, fumaça, veículos, pessoas trabalhando, formas livres). Evite assuntos que dependem do rosto de pessoas reais, armas ou violência explícita.
+2. Pesquise com a busca na web e confirme cada fato. Use só o que conseguir confirmar; registre as fontes.
+3. Narração para cerca de {alvo_s} segundos: {palavras} palavras (entre {round(palavras * 0.92)} e {round(palavras * 1.05)}). Siga o roteiro-viral.md: gancho nas 15 primeiras palavras, cadeia problema → solução falando com "você", gancho interno a cada 8–12 s, o dado mais surpreendente depois da metade, frases de até 15 palavras, números por extenso, sem símbolos, siglas difíceis ou parênteses. Termine pagando o gancho, com UMA pergunta fácil de responder e a frase "Conta aqui nos comentários."
+4. Nada de "oi pessoal" nem nome do canal. Nada de promessa que o vídeo não cumpre.
+
+Responda com UM bloco ```json``` exatamente neste formato:
+{FORMATO_ROTEIRO}"""
+    texto = claude(system, [{"role": "user", "content": user}], max_tokens=8000, busca=True)
+    return json_da_resposta(texto), system, user
+
+
+def ajustar_tamanho(system, user, roteiro, dur, alvo_s):
+    palavras = round(alvo_s * PALAVRAS_POR_SEG)
+    msgs = [
+        {"role": "user", "content": user},
+        {"role": "assistant", "content": "```json\n" + json.dumps(roteiro, ensure_ascii=False) + "\n```"},
+        {"role": "user", "content": f"A narração gerada durou {dur:.0f} s, fora do intervalo de {DUR_MIN} a {DUR_MAX} s. Reescreva SÓ a narração com {palavras} palavras (alvo {alvo_s} s), mantendo o gancho, os fatos confirmados e a pergunta final. Devolva o JSON completo no mesmo formato."},
+    ]
+    return json_da_resposta(claude(system, msgs, max_tokens=8000))
+
+
+# ---------------------------------------------------------------- storyboard
+
+REGRAS_STORYBOARD = """Regras deste pipeline automático (além das seções 5 e 6 do AGENTE.md e de docs/processos.md):
+- Cenas cobrem o vídeo inteiro sem buracos: a 1ª começa em 0, cada uma começa onde a anterior termina, a última termina em "duracao". Uma cena para uma ou duas frases, 3 a 5 s (nunca mais de 7 s), cortes no meio do silêncio entre frases (use os tempos de frases.json).
+- Cada cena com pelo menos 2 tipos de animação (movimento, fluxo, transformação, máquina, ação do personagem). Câmera e fala não contam.
+- Mostre o que cada frase fala acontecendo. Se faltar um objeto no catálogo, componha com "forma", "tubo", "fluxos" e "anim" (nunca invente nomes de asset).
+- Guia/narrador: preset "construtor" com overrides {"top": {"color": "#2d9cdb"}}, igual em todas as cenas em que aparece. Quando fala para o público: viraPara camera + ação talk com "fala": true, "camada": 1, "mascara": ["head","face","armL"]. Personagens em mais da metade das cenas.
+- Enquadramento (o erro mais comum): personagens perto da câmera (z maior que o objeto principal) para aparecerem grandes; câmera "fixa" ou "travelling" com pos/olha explícitos e fov 40 a 48; para objetos de 8 a 12 m de altura, câmera a 15 a 20 m. Nada cortado, câmera nunca dentro de objetos.
+- Nada flutuando: tudo apoiado no chão (y = 0) ou em cima de algo com a altura certa (alturas no RESUMO/CATALOG). Um objeto composto com várias "forma" que inclina ou gira junto precisa de "anim.pos" (keyframes no mundo [[t,[x,y,z]],...] com "suave": false) calculado para cada peça.
+- Primeira cena: texto estilo "titulo" com o gancho da tela desde 0,2 s. Última cena: texto estilo "pergunta" com a pergunta da tela.
+- Poucos elementos: no máximo um elemento (seta, ícone ou etiqueta) a cada duas cenas; efeitos pretoebranco/tremor só no problema ou desastre.
+- Continuidade: o mesmo objeto repetido nas cenas seguintes com o mesmo asset, pos e params. Ids únicos dentro de cada cena.
+- "ambiente.fundo" sempre um cenário real escolhido pelo tema (campo, cidade, floresta, deserto, litoral, industrial, interior)."""
+
+
+def gerar_storyboard(roteiro, pasta, slug):
+    frases = json.loads(ler(pasta / "frases.json"))
+    voz = json.loads(ler(pasta / "voz.json"))
+    duracao = round(voz["duracao"] + 0.5, 2)
+    system = [
+        {"type": "text", "text": "Você é o Criador de Vídeos 3D do pack e segue à risca o AGENTE.md. Você não escreve código: só o plano de animação e o storyboard.json (dados) que o motor do pack desenha."},
+        doc("AGENTE.md", PACK / "AGENTE.md"),
+        doc("catalog/RESUMO.md", PACK / "catalog/RESUMO.md"),
+        doc("docs/processos.md", PACK / "docs/processos.md"),
+        doc("docs/storyboard.md", PACK / "docs/storyboard.md"),
+        doc("projects/exemplo-casa/storyboard.json (exemplo de formato)", PACK / "projects/exemplo-casa/storyboard.json", cache=True),
+    ]
+    user = f"""Projeto: projects/{slug}
+Título: {roteiro['titulo']}
+Gancho na tela (1ª cena, estilo titulo): {roteiro['gancho_tela']}
+Pergunta na tela (última cena, estilo pergunta): {roteiro['pergunta_tela']}
+duracao do storyboard: {duracao} (áudio {voz['duracao']} s + folga)
+audio: {voz['audio']}  palavras: palavras.json
+Elenco do canal: {json.dumps(json.loads(ler(PACK / 'config/canal.json'))['elenco'], ensure_ascii=False)}
+
+frases.json (tempo de cada frase da narração, em segundos):
+{json.dumps(frases, ensure_ascii=False)}
+
+{REGRAS_STORYBOARD}
+
+Responda com DOIS blocos, nesta ordem:
+1. ```markdown``` com o plano-animacao.md: uma tabela com uma linha por frase (Frase | A ideia vira... | O que se MOVE | O que FLUI | O que se TRANSFORMA | Quem FAZ | Cenário e plano), nenhuma célula vazia.
+2. ```json``` com o storyboard.json COMPLETO (versao, titulo, formato 1080x1920 30 fps, duracao, audio, palavras, legendas, ambiente, cenas)."""
+    texto = claude(system, [{"role": "user", "content": user}], max_tokens=48000)
+    plano = bloco(texto, "markdown")
+    sb = json_da_resposta(texto)
+    return system, user, texto, plano, sb, duracao
+
+
+def normalizar_storyboard(sb, roteiro, duracao, audio):
+    sb.update({
+        "versao": 1, "titulo": roteiro["titulo"], "formato": {"largura": 1080, "altura": 1920, "fps": FPS},
+        "duracao": duracao, "audio": audio, "palavras": "palavras.json",
+    })
+    sb.setdefault("legendas", {"ativo": True, "palavrasPorBloco": 1})
+    sb.setdefault("ambiente", {"horario": "dia", "fundo": "campo", "chao": "grama", "nuvens": True})
+    cenas = sb.get("cenas") or []
+    if cenas:
+        cenas[0]["inicio"] = 0
+        cenas[-1]["fim"] = duracao
+    return sb
+
+
+def validar(slug):
+    r = run(["node", "tools/validar.mjs", f"projects/{slug}", "--json"], check=False)
+    try:
+        return json.loads(r.stdout[r.stdout.find("{"):])
+    except Exception:
+        return {"ok": False, "erros": [(r.stdout + r.stderr)[-2500:]], "avisos": []}
+
+
+def salvar_sb(pasta, sb):
+    (pasta / "storyboard.json").write_text(json.dumps(sb, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+
+
+def corrigir(system, user, sb_atual, pedido, max_tokens=48000):
+    msgs = [
+        {"role": "user", "content": user},
+        {"role": "assistant", "content": "```json\n" + json.dumps(sb_atual, ensure_ascii=False) + "\n```"},
+        {"role": "user", "content": pedido + "\nDevolva o storyboard.json COMPLETO corrigido num único bloco ```json```."},
+    ]
+    return json_da_resposta(claude(system, msgs, max_tokens=max_tokens))
+
+
+def validar_e_corrigir(system, user, sb, pasta, slug, roteiro, duracao, audio, tentativas=4):
+    for i in range(tentativas + 1):
+        sb = normalizar_storyboard(sb, roteiro, duracao, audio)
+        salvar_sb(pasta, sb)
+        res = validar(slug)
+        if res.get("ok"):
+            if res.get("avisos"):
+                log(f"Validador: sem erros, {len(res['avisos'])} aviso(s).")
+            return sb, res
+        if i == tentativas:
+            raise RuntimeError("O storyboard continua com erros: " + "; ".join(res.get("erros", []))[:2000])
+        log(f"Validador: {len(res.get('erros', []))} erro(s); pedindo correção ({i + 1}/{tentativas}).")
+        sb = corrigir(system, user, sb, "O validador do pack (tools/validar.mjs) recusou o storyboard com estes ERROS:\n- "
+                      + "\n- ".join(res.get("erros", [])) + "\nAvisos de qualidade:\n- " + "\n- ".join(res.get("avisos", [])))
+    return sb, res
+
+
+# ---------------------------------------------------------------- revisão visual
+
+def folhas_de_quadros(pasta) -> list:
+    dirq = pasta / "render" / "quadros"
+    arqs = sorted(dirq.glob("cena*_*.png"))
+    cenas = sorted({a.name.split("_")[0] for a in arqs})
+    W, H = 300, 533
+    folhas = []
+    for k in range(0, len(cenas), 4):
+        grupo = cenas[k:k + 4]
+        folha = Image.new("RGB", (W * len(grupo), H * 2), "white")
+        for c, cena in enumerate(grupo):
+            for r, tipo in enumerate(("inicio", "meio")):
+                arq = dirq / f"{cena}_{tipo}.png"
+                if arq.exists():
+                    im = Image.open(arq).convert("RGB").resize((W, H))
+                    d = ImageDraw.Draw(im)
+                    d.rectangle([0, 0, 150, 26], fill="black")
+                    d.text((6, 6), f"{cena} {tipo}", fill="white")
+                    folha.paste(im, (c * W, r * H))
+        caminho = dirq / f"folha_{k // 4 + 1:02d}.jpg"
+        folha.save(caminho, quality=85)
+        folhas.append(caminho)
+    return folhas
+
+
+def revisar_quadros(system, user, sb, pasta):
+    import base64
+    folhas = folhas_de_quadros(pasta)
+    conteudo = []
+    for f in folhas:
+        conteudo.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                     "data": base64.b64encode(f.read_bytes()).decode()}})
+    conteudo.append({"type": "text", "text": f"""Estes são os quadros de conferência do storyboard abaixo (para cada cena, o quadro do início em cima e o do meio embaixo). Confira cada cena com a checklist da seção 6 do AGENTE.md: objeto principal inteiro e em foco, personagens visíveis (não cortados nem fora do quadro), câmera fora de objetos, nada flutuando nem atravessando o chão, textos legíveis sem brigar, cena mostrando o que a frase diz e com algo em movimento, variedade entre cenas vizinhas.
+
+Storyboard atual:
+```json
+{json.dumps(sb, ensure_ascii=False)}
+```
+
+Se tudo estiver bom, responda só com ```json
+{{"aprovado": true}}
+```
+Se houver problemas VISÍVEIS, responda com ```json
+{{"aprovado": false, "problemas": ["cena 3: ..."], "storyboard": {{ ...storyboard COMPLETO corrigido... }}}}
+```"""})
+    msgs = [{"role": "user", "content": user},
+            {"role": "assistant", "content": "Storyboard pronto."},
+            {"role": "user", "content": conteudo}]
+    return json_da_resposta(claude(system, msgs, max_tokens=48000))
+
+
+# ---------------------------------------------------------------- render
+
+def render_quadros(slug):
+    run(["node", "tools/render.mjs", f"projects/{slug}", "--quadros"])
+
+
+def render_final(slug, pasta, duracao, audio):
+    render = pasta / "render"
+    render.mkdir(exist_ok=True)
+    total = round(duracao * FPS)
+    n = max(1, min(4, os.cpu_count() or 2))
+    cortes = [round(total * i / n) for i in range(n + 1)]
+    procs, partes = [], []
+    for i in range(n):
+        de = cortes[i] / FPS
+        ate = duracao if i == n - 1 else cortes[i + 1] / FPS
+        parte = render / f"parte{i + 1}.mp4"
+        partes.append(parte)
+        logf = open(render / f"render{i + 1}.log", "w")
+        procs.append((subprocess.Popen(["node", "tools/render.mjs", f"projects/{slug}", "--de", f"{de:.6f}",
+                                        "--ate", f"{ate:.6f}", "--saida", str(parte)],
+                                       cwd=PACK, stdout=logf, stderr=subprocess.STDOUT), logf, i + 1))
+    for p, logf, i in procs:
+        p.wait()
+        logf.close()
+        if p.returncode != 0:
+            raise RuntimeError(f"Render da parte {i} falhou:\n" + ler(render / f"render{i}.log")[-2000:])
+    lista = render / "partes.txt"
+    lista.write_text("".join(f"file '{p.name}'\n" for p in partes))
+    run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "partes.txt",
+         "-map", "0:v", "-c:v", "copy", "so_video.mp4"], cwd=render)
+    run(["ffmpeg", "-y", "-loglevel", "error", "-i", "so_video.mp4", "-i", str(pasta / audio),
+         "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-af", "apad",
+         "-t", str(duracao), "-movflags", "+faststart", "video.mp4"], cwd=render)
+    for p in partes + [render / "so_video.mp4"]:
+        p.unlink(missing_ok=True)
+    return render / "video.mp4"
+
+
+# ---------------------------------------------------------------- textos
+
+def escrever_textos(pasta, roteiro, tema):
+    fontes = "\n".join(f"- {f.get('afirmacao', '')} — {f.get('fonte', '')}: {f.get('url', '')}" for f in roteiro.get("fontes", []))
+    (pasta / "ideia.md").write_text(f"""# {roteiro['titulo']}
+
+- **Tema (lista do canal):** {tema}
+- **Assunto:** {roteiro['assunto']}
+- **Gerado automaticamente** em {datetime.date.today().isoformat()} pelo pipeline diário (scripts/video3d/criar_video.py).
+
+## Fontes e fatos conferidos
+
+{fontes}
+
+**Evitado (não confirmado):** {roteiro.get('evitado', '')}
+""", encoding="utf-8")
+    hashtags = " ".join(roteiro.get("hashtags", []))
+    (pasta / "postagem.md").write_text(f"""# Postagem — {roteiro['titulo']}
+
+## Título
+{roteiro['titulo']}
+
+## Descrição
+{roteiro['descricao']}
+
+## Hashtags
+{hashtags}
+
+## Comentário fixado
+{roteiro['comentario_fixado']}
+
+## Fontes
+{fontes}
+""", encoding="utf-8")
+
+
+def descricao_youtube(roteiro) -> str:
+    urls = [f.get("url") for f in roteiro.get("fontes", []) if f.get("url")]
+    partes = [roteiro["descricao"].strip()]
+    if urls:
+        partes.append("Fontes:\n" + "\n".join(dict.fromkeys(urls)))
+    partes.append(" ".join(roteiro.get("hashtags", [])))
+    return "\n\n".join(partes)[:4900]
+
+
+# ---------------------------------------------------------------- principal
+
+def main():
+    for var in ("ANTHROPIC_API_KEY", "ELEVENLABS_API_KEY"):
+        if not os.environ.get(var):
+            sys.exit(f"ERRO: falta {var}.")
+    if not (PACK / "AGENTE.md").exists():
+        sys.exit(f"ERRO: pack não encontrado em {PACK}.")
+
+    tema, usados = escolher_tema()
+    forcado = (os.environ.get("ASSUNTO_3D") or "").strip() or None
+    alvo_s = random.randint(72, 100)
+    log(f"Tema: {forcado or tema} | alvo {alvo_s} s")
+
+    roteiro, sys_rot, user_rot = escrever_roteiro(tema, usados, alvo_s, forcado)
+    slug = slugify(roteiro.get("slug") or roteiro["assunto"])
+    if (PACK / "projects" / slug).exists():
+        slug = f"{slug}-{datetime.date.today():%Y%m%d}"
+    pasta = PACK / "projects" / slug
+    pasta.mkdir(parents=True)
+    log(f"Assunto: {roteiro['assunto']} → projects/{slug}")
+
+    for tentativa in range(2):
+        (pasta / "narracao.txt").write_text(roteiro["narracao"].strip() + "\n", encoding="utf-8")
+        run(["node", "tools/voz.mjs", "gerar", f"projects/{slug}"])
+        dur = json.loads(ler(pasta / "voz.json"))["duracao"]
+        log(f"Voz: {dur:.1f} s")
+        if DUR_MIN <= dur <= DUR_MAX:
+            break
+        if tentativa == 1:
+            raise RuntimeError(f"Narração com {dur:.1f} s, fora de {DUR_MIN}–{DUR_MAX} s mesmo após ajuste.")
+        alvo_s = round(alvo_s * alvo_s / dur) if dur else alvo_s
+        alvo_s = max(70, min(105, alvo_s))
+        roteiro = ajustar_tamanho(sys_rot, user_rot, roteiro, dur, alvo_s)
+    escrever_textos(pasta, roteiro, tema)
+    audio = json.loads(ler(pasta / "voz.json"))["audio"]
+
+    log("Storyboard: gerando plano de animação e cenas...")
+    system, user, _, plano, sb, duracao = gerar_storyboard(roteiro, pasta, slug)
+    (pasta / "plano-animacao.md").write_text(plano + "\n", encoding="utf-8")
+    sb, _ = validar_e_corrigir(system, user, sb, pasta, slug, roteiro, duracao, audio)
+
+    for rodada in range(2):
+        log(f"Quadros de conferência (rodada {rodada + 1})...")
+        render_quadros(slug)
+        rev = revisar_quadros(system, user, sb, pasta)
+        if rev.get("aprovado") or not rev.get("storyboard"):
+            log("Revisão visual: aprovado.")
+            break
+        log("Revisão visual: " + "; ".join(rev.get("problemas", []))[:800])
+        sb, _ = validar_e_corrigir(system, user, rev["storyboard"], pasta, slug, roteiro, duracao, audio)
+
+    log("Render final (em paralelo)...")
+    video = render_final(slug, pasta, duracao, audio)
+    capa_t = min(1.6, sb["cenas"][0]["fim"] - 0.2)
+    run(["node", "tools/render.mjs", f"projects/{slug}", "--capa", f"{capa_t:.2f}"])
+
+    OUT.mkdir(exist_ok=True)
+    shutil.copy(video, OUT / "final_3d.mp4")
+    shutil.copy(pasta / "render" / "capa.png", OUT / "capa_3d.png")
+    (OUT / "script.json").write_text(json.dumps({
+        "title": roteiro["titulo"][:100],
+        "description": descricao_youtube(roteiro),
+        "tags": roteiro.get("tags", [])[:15],
+        "topic": tema,
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    usados_lista = json.loads(ler(USADOS)) if USADOS.exists() else []
+    usados_lista.append({"tema": tema if not forcado else "pedido manual", "assunto": roteiro["assunto"],
+                         "slug": slug, "titulo": roteiro["titulo"], "data": datetime.date.today().isoformat()})
+    USADOS.write_text(json.dumps(usados_lista, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+            f.write(f"slug={slug}\n")
+    log(f"Pronto: {roteiro['titulo']} ({duracao:.1f} s) → output/final_3d.mp4")
+
+
+if __name__ == "__main__":
+    main()
