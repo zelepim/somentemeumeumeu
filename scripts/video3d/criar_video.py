@@ -64,29 +64,49 @@ def run(cmd, check=True, cwd=PACK):
 
 # ---------------------------------------------------------------- Claude
 
-def claude(system, messages, max_tokens=16000, busca=False) -> str:
+def claude(system, messages, max_tokens=16000, busca=False, pensar=0) -> str:
     """Chama o Claude (streaming) e devolve o texto final. Com busca=True,
-    usa a ferramenta de busca na web do próprio Claude para conferir fatos."""
-    kwargs = dict(model=MODELO, max_tokens=max_tokens, system=system, messages=list(messages))
+    usa a ferramenta de busca na web do próprio Claude para conferir fatos.
+    `pensar` = orçamento de tokens de raciocínio (0 = sem raciocínio). O
+    orçamento é sempre explícito: sem ele, o modelo pode gastar o limite
+    inteiro pensando e devolver a resposta vazia."""
+    if pensar:
+        max_tokens = max(max_tokens, pensar + 8000)
+    kwargs = dict(model=MODELO, max_tokens=max_tokens, system=system, messages=list(messages),
+                  thinking={"type": "enabled", "budget_tokens": pensar} if pensar else {"type": "disabled"})
     if busca:
         kwargs["tools"] = [{"type": "web_search_20250305", "name": "web_search", "max_uses": 6}]
     textos = []
-    for _ in range(6):  # "pause_turn": a busca pediu mais tempo; continua de onde parou
+    refez_sem_pensar = False
+    for _ in range(8):  # "pause_turn": a busca pediu mais tempo; continua de onde parou
         try:
             with client.messages.stream(**kwargs) as s:
                 msg = s.get_final_message()
         except anthropic.BadRequestError as exc:
+            texto_erro = str(exc).lower()
+            if "thinking" in texto_erro and kwargs["thinking"]["type"] != "disabled":
+                log(f"Aviso: modo de raciocínio recusado ({exc}); seguindo sem ele.")
+                kwargs["thinking"] = {"type": "disabled"}
+                continue
             if busca and "tools" in kwargs:
                 log(f"Aviso: busca na web indisponível ({exc}); seguindo sem ela.")
                 kwargs.pop("tools")
                 continue
             raise
-        textos.append("".join(b.text for b in msg.content if b.type == "text"))
+        texto = "".join(b.text for b in msg.content if b.type == "text")
+        textos.append(texto)
         if msg.stop_reason == "pause_turn":
             kwargs["messages"] = kwargs["messages"] + [{"role": "assistant", "content": msg.content}]
             continue
         if msg.stop_reason == "max_tokens":
-            log(f"Aviso: resposta cortada no limite de {max_tokens} tokens.")
+            log(f"Aviso: resposta cortada no limite de {kwargs['max_tokens']} tokens.")
+            if not "".join(textos).strip() and not refez_sem_pensar:
+                # gastou tudo pensando: refaz sem raciocínio e com mais espaço
+                refez_sem_pensar = True
+                kwargs.update(thinking={"type": "disabled"}, max_tokens=kwargs["max_tokens"] * 2,
+                              messages=list(messages))
+                textos = []
+                continue
         return "".join(textos)
     raise RuntimeError("O Claude não terminou a resposta.")
 
@@ -194,7 +214,7 @@ Regras:
 Responda com UM bloco ```json``` exatamente neste formato:
 {FORMATO_ROTEIRO}"""
     msgs = [{"role": "user", "content": user}]
-    texto = claude(system, msgs, max_tokens=12000, busca=True)
+    texto = claude(system, msgs, max_tokens=16000, busca=True, pensar=4000)
     return pedir_json(system, msgs, texto, max_tokens=8000), system, user
 
 
@@ -252,12 +272,12 @@ Responda com DOIS blocos, nesta ordem:
 1. ```markdown``` com o plano-animacao.md: uma tabela com uma linha por frase (Frase | A ideia vira... | O que se MOVE | O que FLUI | O que se TRANSFORMA | Quem FAZ | Cenário e plano), nenhuma célula vazia.
 2. ```json``` com o storyboard.json COMPLETO (versao, titulo, formato 1080x1920 30 fps, duracao, audio, palavras, legendas, ambiente, cenas)."""
     msgs = [{"role": "user", "content": user}]
-    texto = claude(system, msgs, max_tokens=48000)
+    texto = claude(system, msgs, max_tokens=64000, pensar=8000)
     try:
         plano = bloco(texto, "markdown")
     except ValueError:
         plano = "(plano de animação não veio na resposta)"
-    sb = pedir_json(system, msgs, texto, max_tokens=48000)
+    sb = pedir_json(system, msgs, texto, max_tokens=64000)
     return system, user, texto, plano, sb, duracao
 
 
@@ -287,13 +307,13 @@ def salvar_sb(pasta, sb):
     (pasta / "storyboard.json").write_text(json.dumps(sb, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 
-def corrigir(system, user, sb_atual, pedido, max_tokens=48000):
+def corrigir(system, user, sb_atual, pedido, max_tokens=64000):
     msgs = [
         {"role": "user", "content": user},
         {"role": "assistant", "content": "```json\n" + json.dumps(sb_atual, ensure_ascii=False) + "\n```"},
         {"role": "user", "content": pedido + "\nDevolva o storyboard.json COMPLETO corrigido num único bloco ```json```."},
     ]
-    return pedir_json(system, msgs, claude(system, msgs, max_tokens=max_tokens), max_tokens=max_tokens)
+    return pedir_json(system, msgs, claude(system, msgs, max_tokens=max_tokens, pensar=3000), max_tokens=max_tokens)
 
 
 def validar_e_corrigir(system, user, sb, pasta, slug, roteiro, duracao, audio, tentativas=4):
@@ -362,7 +382,7 @@ Se houver problemas VISÍVEIS, responda com ```json
     msgs = [{"role": "user", "content": user},
             {"role": "assistant", "content": "Storyboard pronto."},
             {"role": "user", "content": conteudo}]
-    return pedir_json(system, msgs, claude(system, msgs, max_tokens=48000), max_tokens=48000)
+    return pedir_json(system, msgs, claude(system, msgs, max_tokens=64000, pensar=3000), max_tokens=64000)
 
 
 # ---------------------------------------------------------------- render
