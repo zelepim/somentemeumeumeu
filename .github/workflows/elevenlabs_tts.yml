@@ -21,12 +21,30 @@ on:
         description: "Velocidade da fala"
         required: false
         default: "1.0"
+      reaproveitar_run:
+        description: "(opcional) id de uma run anterior: reaproveita a voz já gerada, sem gastar créditos"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  actions: read
 
 jobs:
   tts:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - name: Reaproveitar voz de uma run anterior
+        if: ${{ inputs.reaproveitar_run != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: tts-resposta
+          path: saida
+          run-id: ${{ inputs.reaproveitar_run }}
+          github-token: ${{ github.token }}
       - name: Gerar voz
+        if: ${{ inputs.reaproveitar_run == '' }}
         env:
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           TEXTO: ${{ inputs.texto }}
@@ -61,3 +79,13 @@ jobs:
           name: tts-resposta
           path: saida/resposta.json
           retention-days: 3
+      - name: Publicar resposta num branch temporário (para baixar via git)
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git checkout --orphan "tts-saida-${{ github.run_id }}"
+          git rm -rq --cached . || true
+          cp saida/resposta.json resposta.json
+          git add resposta.json
+          git commit -qm "Saída de TTS (temporário)"
+          git push -q origin "tts-saida-${{ github.run_id }}"
