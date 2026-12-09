@@ -208,9 +208,16 @@ def burn_subtitles_and_audio(bg_path: str, audio_path: pathlib.Path, srt_path: p
     # linha, é esse fator de escala. MarginV=30 posiciona a legenda
     # corretamente perto do rodapé (~200px de margem real num vídeo de
     # 1920px de altura).
+    #
+    # BorderStyle=1 (contorno, SEM caixa preenchida): o usuário reportou
+    # a legenda anterior (BorderStyle=3, caixa preta opaca cobrindo toda
+    # a largura) como "preta e grande" — pesada demais pro estilo
+    # Shorts/Reels. Troquei pro visual padrão desse formato: texto branco
+    # em negrito com contorno + sombra pretos, sem fundo. Testado
+    # visualmente nesta sessão.
     subtitle_style = (
-        "FontName=Arial,FontSize=22,Bold=1,PrimaryColour=&H00FFFFFF,"
-        "OutlineColour=&H00000000,BorderStyle=3,Outline=2,"
+        "FontName=Arial,FontSize=20,Bold=1,PrimaryColour=&H00FFFFFF,"
+        "OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=1,"
         "Alignment=2,MarginV=30"
     )
     srt_filter_path = str(srt_path).replace("\\", "/").replace(":", "\\:")

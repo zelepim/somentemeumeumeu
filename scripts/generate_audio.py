@@ -27,8 +27,17 @@ import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 OUTPUT_DIR = ROOT / "output"
 
-# Voz em português do Brasil, masculina. Alternativa feminina: pt-BR-FranciscaNeural
-VOICE = "pt-BR-AntonioNeural"
+# Voz em português do Brasil. Trocada de pt-BR-AntonioNeural pra essa
+# (mais nova, lançada depois das duas originais do edge-tts) após o
+# usuário reportar a narração como "nada chamativa" — a Microsoft só
+# oferece vozes "neurais" padrão aqui (sem estilos emocionais tipo
+# "animado"/"cheerful" que a Azure vende separadamente), então o teto
+# de melhoria "de graça" é trocar de voz + ajustar ritmo/tom abaixo.
+# Não dá pra validar entonação sem ouvir — isso o usuário precisa
+# confirmar no próximo vídeo. Outras opções, se essa não agradar:
+# pt-BR-FranciscaNeural (feminina, mais antiga/neutra),
+# pt-BR-MacerioMultilingualNeural (masculina, mais nova).
+VOICE = "pt-BR-ThalitaNeural"
 
 # Quantas palavras aparecem por legenda de cada vez (estilo "legenda dinâmica")
 WORDS_PER_CAPTION = 3
@@ -48,11 +57,28 @@ async def synthesize(text: str, out_path: pathlib.Path) -> None:
     em vez de depender de eventos do edge-tts que nem sempre vêm
     preenchidos (foi exatamente isso que quebrou numa execução
     anterior)."""
-    communicate = edge_tts.Communicate(text, VOICE, rate="+0%")
-    with open(out_path, "wb") as audio_file:
-        async for chunk in communicate.stream():
-            if chunk["type"] == "audio":
-                audio_file.write(chunk["data"])
+    # +15% de ritmo: narração mais rápida/com mais energia, prende mais
+    # atenção em formato curto (Shorts/Reels) do que o ritmo neutro
+    voices_to_try = [VOICE, "pt-BR-AntonioNeural"]  # fallback se a voz nova não existir no edge-tts
+    last_error = None
+    for voice in voices_to_try:
+        try:
+            communicate = edge_tts.Communicate(text, voice, rate="+15%", pitch="+2Hz")
+            with open(out_path, "wb") as audio_file:
+                wrote_audio = False
+                async for chunk in communicate.stream():
+                    if chunk["type"] == "audio":
+                        audio_file.write(chunk["data"])
+                        wrote_audio = True
+            if not wrote_audio:
+                raise RuntimeError("nenhum áudio retornado pelo edge-tts")
+            if voice != VOICE:
+                print(f"[generate_audio] Aviso: voz '{VOICE}' falhou, usando fallback '{voice}'.", file=sys.stderr)
+            return
+        except Exception as exc:
+            last_error = exc
+            print(f"[generate_audio] Aviso: voz '{voice}' falhou ({exc}).", file=sys.stderr)
+    raise RuntimeError(f"Não foi possível gerar narração com nenhuma voz testada: {last_error}")
 
 
 def get_audio_duration(audio_path: pathlib.Path) -> float:
