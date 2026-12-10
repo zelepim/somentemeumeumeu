@@ -575,7 +575,13 @@ def descricao_youtube(roteiro) -> str:
 
 # ---------------------------------------------------------------- principal
 
-def main():
+ESTADO = OUT / "estado_3d.json"
+
+
+def preparar():
+    """Roteiro → voz → storyboard validado e revisado. Não renderiza o vídeo
+    final: deixa o estado em output/estado_3d.json para o render (no PC com
+    placa de vídeo ou na nuvem) e para finalizar()."""
     for var in ("ANTHROPIC_API_KEY", "ELEVENLABS_API_KEY"):
         if not os.environ.get(var):
             sys.exit(f"ERRO: falta {var}.")
@@ -640,11 +646,31 @@ def main():
         corrigido = rev["storyboard"] if isinstance(rev.get("storyboard"), dict) else aplicar_patch(sb, rev)
         sb, _ = validar_e_corrigir(system, user, corrigido, pasta, slug, roteiro, duracao, audio)
 
-    log("Render final (em paralelo)...")
-    video = render_final(slug, pasta, duracao, audio)
-    capa_t = min(1.6, sb["cenas"][0]["fim"] - 0.2)
-    run(["node", "tools/render.mjs", f"projects/{slug}", "--capa", f"{capa_t:.2f}"])
+    capa_t = round(min(1.6, sb["cenas"][0]["fim"] - 0.2), 2)
+    OUT.mkdir(exist_ok=True)
+    estado = {"tema": tema, "forcado": forcado, "slug": slug, "roteiro": roteiro,
+              "duracao": duracao, "audio": audio, "capa_t": capa_t}
+    ESTADO.write_text(json.dumps(estado, ensure_ascii=False, indent=1), encoding="utf-8")
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+            f.write(f"slug={slug}\ncapa_t={capa_t}\n")
+    log(f"Projeto pronto para render: projects/{slug} ({duracao:.1f} s)")
+    return estado
 
+
+def render_nuvem(estado):
+    pasta = PACK / "projects" / estado["slug"]
+    log("Render final na nuvem (em paralelo, sem placa de vídeo)...")
+    render_final(estado["slug"], pasta, estado["duracao"], estado["audio"])
+    run(["node", "tools/render.mjs", f"projects/{estado['slug']}", "--capa", f"{estado['capa_t']:.2f}"])
+
+
+def finalizar(estado):
+    tema, forcado, slug, roteiro, duracao = (estado[k] for k in ("tema", "forcado", "slug", "roteiro", "duracao"))
+    pasta = PACK / "projects" / slug
+    video = pasta / "render" / "video.mp4"
+    if not video.exists() or not (pasta / "render" / "capa.png").exists():
+        raise RuntimeError(f"Vídeo ou capa não encontrados em projects/{slug}/render.")
     OUT.mkdir(exist_ok=True)
     shutil.copy(video, OUT / "final_3d.mp4")
     shutil.copy(pasta / "render" / "capa.png", OUT / "capa_3d.png")
@@ -663,10 +689,19 @@ def main():
                          "duracao": round(duracao, 1), "data": datetime.date.today().isoformat()})
     USADOS.write_text(json.dumps(usados_lista, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    if os.environ.get("GITHUB_OUTPUT"):
-        with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-            f.write(f"slug={slug}\n")
     log(f"Pronto: {roteiro['titulo']} ({duracao:.1f} s) → output/final_3d.mp4")
+
+
+def main():
+    etapa = sys.argv[1] if len(sys.argv) > 1 else "tudo"
+    if etapa in ("preparar", "tudo"):
+        estado = preparar()
+    else:
+        estado = json.loads(ler(ESTADO))
+    if etapa in ("render-nuvem", "tudo"):
+        render_nuvem(estado)
+    if etapa in ("finalizar", "tudo"):
+        finalizar(estado)
 
 
 def relatorio_custo():
@@ -685,4 +720,5 @@ if __name__ == "__main__":
     try:
         main()
     finally:
-        relatorio_custo()
+        if GASTO:
+            relatorio_custo()

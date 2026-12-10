@@ -62,17 +62,57 @@ jobs:
       - name: Instalar dependências Python
         run: pip install -r requirements.txt pynacl
 
-      - name: Criar o vídeo (roteiro, voz, storyboard, render)
+      - name: Preparar o vídeo (roteiro, voz, storyboard revisado)
         id: criar
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
           ASSUNTO_3D: ${{ inputs.assunto }}
           CHROME_PATH: /usr/bin/google-chrome
-        run: python -u scripts/video3d/criar_video.py
+        run: python -u scripts/video3d/criar_video.py preparar
+
+      - name: Enviar o projeto ao pack (para o PC renderizar)
+        env:
+          SLUG: ${{ steps.criar.outputs.slug }}
+        run: |
+          cd pack
+          git config user.name "pipeline-video3d"
+          git config user.email "pipeline-video3d@users.noreply.github.com"
+          git add "projects/$SLUG"
+          git commit -m "Projeto automático: $SLUG"
+          git pull --rebase origin main
+          git push origin HEAD:main
+
+      - name: Render no PC (placa de vídeo)
+        id: pc
+        env:
+          GH_PAT_FOR_SECRETS: ${{ secrets.GH_PAT_FOR_SECRETS }}
+          SLUG: ${{ steps.criar.outputs.slug }}
+          CAPA_T: ${{ steps.criar.outputs.capa_t }}
+        run: python -u scripts/video3d/render_pc.py
+
+      - name: Baixar o vídeo renderizado no PC
+        if: ${{ steps.pc.outputs.pc == 'sim' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: video-render
+          path: pack/projects/${{ steps.criar.outputs.slug }}/render
+          repository: zelepim/zelepim-pack-3d
+          run-id: ${{ steps.pc.outputs.run_id }}
+          github-token: ${{ secrets.GH_PAT_FOR_SECRETS }}
+
+      - name: Render na nuvem (PC desligado ou com erro)
+        if: ${{ steps.pc.outputs.pc != 'sim' }}
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+        run: python -u scripts/video3d/criar_video.py render-nuvem
+
+      - name: Finalizar (vídeo, capa e textos de postagem)
+        id: final
+        run: python -u scripts/video3d/criar_video.py finalizar
 
       - name: Publicar no YouTube
-        if: ${{ steps.criar.outcome == 'success' && inputs.publicar != 'nao' }}
+        if: ${{ steps.final.outcome == 'success' && inputs.publicar != 'nao' }}
         env:
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
@@ -83,7 +123,7 @@ jobs:
         run: python -u scripts/upload_youtube.py
 
       - name: Publicar no TikTok
-        if: ${{ always() && steps.criar.outcome == 'success' && inputs.publicar != 'nao' }}
+        if: ${{ always() && steps.final.outcome == 'success' && inputs.publicar != 'nao' }}
         env:
           TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
           TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
@@ -97,7 +137,7 @@ jobs:
         run: python -u scripts/upload_tiktok.py
 
       - name: Guardar o projeto no zelepim-pack-3d (roteiro, storyboard, voz, capa)
-        if: ${{ always() && steps.criar.outcome == 'success' }}
+        if: ${{ always() && steps.final.outcome == 'success' }}
         env:
           SLUG: ${{ steps.criar.outputs.slug }}
           SALVAR_VIDEO: ${{ inputs.salvar_video }}
@@ -108,12 +148,12 @@ jobs:
           git add "projects/$SLUG"
           git add -f "projects/$SLUG/render/capa.png"
           if [ "$SALVAR_VIDEO" = "sim" ]; then git add -f "projects/$SLUG/render/video.mp4"; fi
-          git commit -m "Vídeo automático: $SLUG"
+          git commit -m "Vídeo automático: $SLUG" || exit 0
           git pull --rebase origin main
           git push origin HEAD:main
 
       - name: Salvar histórico de assuntos usados
-        if: ${{ always() && steps.criar.outcome == 'success' }}
+        if: ${{ always() && steps.final.outcome == 'success' }}
         run: |
           git config user.name "pipeline-video3d"
           git config user.email "pipeline-video3d@users.noreply.github.com"
