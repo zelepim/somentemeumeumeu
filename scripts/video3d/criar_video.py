@@ -346,7 +346,9 @@ REGRAS_STORYBOARD = """Regras deste pipeline automático (além das seções 5 e
 - Primeira cena: texto estilo "titulo" com o gancho da tela desde 0,2 s. Última cena: texto estilo "pergunta" com a pergunta da tela.
 - Poucos elementos: no máximo um elemento (seta, ícone ou etiqueta) a cada duas cenas; efeitos pretoebranco/tremor só no problema ou desastre.
 - Continuidade: o mesmo objeto repetido nas cenas seguintes com o mesmo asset, pos e params. Ids únicos dentro de cada cena.
-- "ambiente.fundo" sempre um cenário real escolhido pelo tema (campo, cidade, floresta, deserto, litoral, industrial, interior)."""
+- "ambiente.fundo" sempre um cenário real escolhido pelo tema (campo, cidade, floresta, deserto, litoral, industrial, interior).
+- PEDIDO DO CRIADOR — MAIS PERSONAGENS E INTERAÇÃO: use de 3 a 5 personagens diferentes no vídeo (guia + especialista + ajudante + curiosos do elenco, cada um com o mesmo papel e roupa o vídeo todo). Na maioria das cenas, pelo menos 2 personagens interagem entre si: um explica e o outro reage (viraPara um ao outro, talk, point, nod, shake_head, surprised, think, shrug, cheer) ou trabalham juntos (carry, push, dig, hammer, read_clipboard). Personagem sozinho parado é exceção.
+- PEDIDO DO CRIADOR — MAIS CONSTRUÇÕES: cenários cheios e vivos, nunca um campo de terra vazio. Em quase toda cena há construções e objetos ao redor (casas, prédios, lojas, ruas, cercas, árvores, postes, pilhas de tijolos, sacos de cimento, carrinhos de mão) e, sempre que o tema permitir, algo sendo construído na tela (casa_obra, predio_estrutura, guindaste, monte crescendo, rua_camadas com "etapa") com máquinas trabalhando (escavadeira, betoneira, caminhão, rolo). Para épocas antigas, componha construções com "forma" (blocos de pedra, colunas, arcos, muralhas) e personagens carregando e empilhando material."""
 
 
 def exemplo_de_referencia() -> dict:
@@ -513,7 +515,7 @@ def revisar_quadros(system, user, sb, pasta):
     for f in folhas:
         conteudo.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
                                                      "data": base64.b64encode(f.read_bytes()).decode()}})
-    conteudo.append({"type": "text", "text": f"""Estes são os quadros de conferência do storyboard abaixo (para cada cena, o quadro do início em cima e o do meio embaixo). Confira cada cena com a checklist da seção 6 do AGENTE.md: objeto principal inteiro e em foco, personagens visíveis (não cortados nem fora do quadro), câmera fora de objetos, nada flutuando nem atravessando o chão, textos legíveis sem brigar, cena mostrando o que a frase diz e com algo em movimento, variedade entre cenas vizinhas.
+    conteudo.append({"type": "text", "text": f"""Estes são os quadros de conferência do storyboard abaixo (para cada cena, o quadro do início em cima e o do meio embaixo). Confira cada cena com a checklist da seção 6 do AGENTE.md: objeto principal inteiro e em foco, personagens visíveis (não cortados nem fora do quadro) e grandes o bastante para ver o que fazem, câmera fora de objetos, nada flutuando nem atravessando o chão, textos legíveis sem brigar, cena mostrando o que a frase diz e com algo em movimento, variedade entre cenas vizinhas. O criador pediu MAIS PERSONAGENS INTERAGINDO e MAIS CONSTRUÇÕES: aponte como problema cena com cenário vazio (campo de terra sem construções ao redor) ou com um personagem sozinho parado quando poderia haver interação.
 
 Storyboard atual:
 ```json
