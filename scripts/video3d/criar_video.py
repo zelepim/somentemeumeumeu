@@ -238,7 +238,7 @@ FORMATO_ROTEIRO = """{
   "slug": "nome-curto-sem-acentos",
   "titulo": "título do vídeo, até 60 caracteres, curiosidade sem spoiler",
   "gancho_tela": "texto do gancho na tela, MAIÚSCULAS, até 28 caracteres",
-  "pergunta_tela": "pergunta final na tela, MAIÚSCULAS, até 30 caracteres",
+  "pergunta_tela": "a MESMA pergunta final da narração, encurtada, MAIÚSCULAS, até 34 caracteres",
   "narracao": "texto falado completo, UMA frase por linha",
   "descricao": "1ª linha: promessa/pergunta do vídeo. 2ª: contexto em uma frase.",
   "hashtags": ["#shorts", "#historia", "#curiosidades"],
@@ -283,6 +283,43 @@ Responda com UM bloco ```json``` exatamente neste formato:
     return pedir_json(system, msgs, texto, max_tokens=8000), system, user
 
 
+def checar_fatos(roteiro) -> dict:
+    """Confere com busca na web cada número, data, nome e afirmação da
+    narração (modelo barato). Corrige o que estiver errado ou sem
+    confirmação, mantendo o tamanho do texto. Roda antes da voz para não
+    gastar créditos com um roteiro errado."""
+    system = [{"type": "text", "text": "Você é o checador de fatos de um canal de curiosidades históricas. Seja rigoroso: um número errado derruba a credibilidade do canal. Escreve em português do Brasil."}]
+    msgs = [{"role": "user", "content": f"""Confira, com a busca na web, CADA número, data, quantidade, nome e afirmação histórica desta narração. Use fontes confiáveis.
+
+Narração:
+{roteiro['narracao']}
+
+Fontes que o roteirista citou:
+{json.dumps(roteiro.get('fontes', []), ensure_ascii=False)}
+
+Responda com UM bloco ```json``` assim:
+{{"erros": [{{"trecho": "...", "problema": "...", "correto": "...", "fonte": "url"}}], "narracao": "a narração inteira corrigida (igual à original se não houver erro), uma frase por linha, com o mesmo tamanho aproximado, números por extenso", "pergunta_tela": "{roteiro['pergunta_tela']}"}}
+Se um fato não puder ser confirmado, troque por algo confirmado ou retire. Mantenha o gancho, o estilo e a pergunta final."""}]
+    texto = claude(system, msgs, max_tokens=12000, busca=True, modelo=MODELO_BARATO)
+    try:
+        res = pedir_json(system, msgs, texto, max_tokens=8000, modelo=MODELO_BARATO)
+    except Exception as exc:
+        log(f"Aviso: checagem de fatos sem resposta válida ({exc}); seguindo com o roteiro original.")
+        return roteiro
+    erros = res.get("erros") or []
+    if erros:
+        log(f"Checagem de fatos: {len(erros)} correção(ões): " + "; ".join(f"{e.get('trecho')} → {e.get('correto')}" for e in erros)[:600])
+        if res.get("narracao") and len(res["narracao"].split()) > 0.8 * len(roteiro["narracao"].split()):
+            roteiro["narracao"] = res["narracao"]
+        if res.get("pergunta_tela"):
+            roteiro["pergunta_tela"] = res["pergunta_tela"]
+        roteiro.setdefault("fontes", []).extend(
+            {"afirmacao": e.get("correto", ""), "fonte": "checagem de fatos", "url": e.get("fonte", "")} for e in erros)
+    else:
+        log("Checagem de fatos: nenhum erro encontrado.")
+    return roteiro
+
+
 def ajustar_tamanho(system, user, roteiro, dur, alvo_s):
     palavras = round(alvo_s * PALAVRAS_POR_SEG)
     msgs = [
@@ -304,7 +341,7 @@ REGRAS_STORYBOARD = """Regras deste pipeline automático (além das seções 5 e
 - CÂMERA (o erro mais comum, que já estragou vídeos): use "tipo": "enquadrar" em pelo menos 4 de cada 5 cenas. O motor calcula a distância certa pelo tamanho do alvo, então não chute coordenadas. "alvo" = o objeto principal da cena (prédio, máquina, ponte...) com "plano": "geral" para mostrá-lo INTEIRO, ou o personagem com "plano": "medio" quando ele fala. Dê movimento com "deriva" (10 a 25) e "aproxima" (0,85 a 0,95). Use "fixa"/"travelling" só quando o enquadrar não der o ângulo, e então com a câmera a pelo menos 1,5 vez a altura do alvo de distância. Nunca a câmera dentro ou colada em estruturas (vigas, lajes, paredes).
 - O ACONTECIMENTO PRINCIPAL do vídeo (a queda, a explosão, a construção, a enchente...) tem que aparecer INTEIRO em plano geral, com o objeto todo visível e a ação acontecendo (etapa, anim, aparece/some, fluxos), não só sugerido por close.
 - Guia: no máximo 1 em cada 3 cenas pode ser só o guia falando em plano médio; nas outras, ele aparece junto do objeto, a 3 a 6 m dele e mais perto da câmera (z maior), fazendo uma ação (apontar, se assustar, agachar...).
-- Fluxos de fumaça, poeira, vapor ou fogo nunca na posição de um personagem (cobrem o rosto); ponha na origem do processo.
+- Fluxos de fumaça, poeira, vapor ou fogo nunca na posição de um personagem (cobrem o rosto) nem entre a câmera e o objeto principal; ponha na origem do processo, com "taxa" de no máximo 15 e partículas pequenas. Uma nuvem que cobre a cena é um erro.
 - Nada flutuando: tudo apoiado no chão (y = 0) ou em cima de algo com a altura certa (alturas no RESUMO/CATALOG). Um objeto composto com várias "forma" que inclina ou gira junto precisa de "anim.pos" (keyframes no mundo [[t,[x,y,z]],...] com "suave": false) calculado para cada peça.
 - Primeira cena: texto estilo "titulo" com o gancho da tela desde 0,2 s. Última cena: texto estilo "pergunta" com a pergunta da tela.
 - Poucos elementos: no máximo um elemento (seta, ícone ou etiqueta) a cada duas cenas; efeitos pretoebranco/tremor só no problema ou desastre.
@@ -373,6 +410,14 @@ def normalizar_storyboard(sb, roteiro, duracao, audio):
     if cenas:
         cenas[0]["inicio"] = 0
         cenas[-1]["fim"] = duracao
+        # a pergunta da tela é sempre a do roteiro (a mesma que é falada)
+        ult = cenas[-1]
+        textos = [t for t in ult.get("textos", []) if t.get("estilo") != "pergunta"]
+        textos.append({"texto": roteiro["pergunta_tela"], "de": round(ult["inicio"] + 0.2, 2),
+                       "ate": round(duracao - 0.1, 2), "estilo": "pergunta"})
+        ult["textos"] = textos
+        for c in cenas[:-1]:  # e só aparece na última cena
+            c["textos"] = [t for t in c.get("textos", []) if t.get("estilo") != "pergunta"]
     return sb
 
 
@@ -601,6 +646,7 @@ def preparar():
     pasta.mkdir(parents=True)
     log(f"Assunto: {roteiro['assunto']} → projects/{slug}")
 
+    roteiro = checar_fatos(roteiro)
     palavras_alvo = round(alvo_s * PALAVRAS_POR_SEG)
     n_palavras = len(roteiro["narracao"].split())
     if not (0.9 * palavras_alvo <= n_palavras <= 1.08 * palavras_alvo):
