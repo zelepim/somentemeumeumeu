@@ -8,7 +8,7 @@ name: Vídeo 3D diário (pack) — gerar e publicar
 
 on:
   schedule:
-    - cron: "13 20 * * *"  # 16:13 em Cuiabá / 17:13 em Brasília (o render leva ~40 min)
+    - cron: "15 21 * * *"  # 17:15 em Cuiabá / 18:15 em Brasília (pronto em ~30-45 min com o render no PC)
   workflow_dispatch:
     inputs:
       assunto:
