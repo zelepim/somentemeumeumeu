@@ -77,6 +77,14 @@ def upload_video(youtube, video_path: pathlib.Path, thumbnail_path: pathlib.Path
         },
     }
 
+    # agendamento: com YOUTUBE_PUBLISH_AT (ISO 8601, ex.: 2026-12-11T15:00:00Z)
+    # o vídeo sobe privado e o próprio YouTube o deixa público nessa hora
+    publicar_em = (os.environ.get("YOUTUBE_PUBLISH_AT") or "").strip()
+    if publicar_em:
+        body["status"]["privacyStatus"] = "private"
+        body["status"]["publishAt"] = publicar_em
+        print(f"[upload_youtube] Agendado para ficar público em {publicar_em}")
+
     media = MediaFileUpload(str(video_path), mimetype="video/mp4", resumable=True)
     request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
 

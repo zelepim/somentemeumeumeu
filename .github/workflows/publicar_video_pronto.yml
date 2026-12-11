@@ -28,6 +28,10 @@ on:
         description: "private | unlisted | public"
         required: false
         default: "public"
+      agendar_youtube:
+        description: "Agendar no YouTube (ISO 8601 em UTC, ex.: 2026-12-11T15:00:00Z). Vazio = publica já"
+        required: false
+        default: ""
       youtube:
         description: "Publicar no YouTube? (sim/nao)"
         required: false
@@ -70,6 +74,7 @@ jobs:
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
           YOUTUBE_PRIVACY_STATUS: ${{ inputs.privacidade_youtube }}
+          YOUTUBE_PUBLISH_AT: ${{ inputs.agendar_youtube }}
           VIDEO_PATH: ${{ inputs.video_path }}
           THUMBNAIL_PATH: ${{ inputs.capa_path }}
         run: python -u scripts/upload_youtube.py
