@@ -26,5 +26,32 @@
     "gancho": "Existe um esgoto que funciona há dois mil e seiscentos anos, debaixo de Roma.",
     "duracao": 73.4,
     "data": "2026-12-10"
+  },
+  {
+    "assunto": "Uma palavra mal traduzida criou os marcianos",
+    "slug": "canais-de-marte",
+    "titulo": "Uma palavra mal traduzida criou os marcianos",
+    "origem": "pc",
+    "duracao": 78.5,
+    "data": "2026-12-10",
+    "publicado": true
+  },
+  {
+    "assunto": "Uma cidade maia foi achada pesquisando na internet",
+    "slug": "cidade-maia-escondida",
+    "titulo": "Uma cidade maia foi achada pesquisando na internet",
+    "origem": "pc",
+    "duracao": 75.4,
+    "data": "2026-12-11",
+    "publicado": true
+  },
+  {
+    "assunto": "Os romanos lavavam roupa com xixi (e pagavam imposto)",
+    "slug": "lavanderia-de-xixi",
+    "titulo": "Os romanos lavavam roupa com xixi (e pagavam imposto)",
+    "origem": "pc",
+    "duracao": 85.4,
+    "data": "2026-12-11",
+    "publicado": true
   }
 ]

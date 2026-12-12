@@ -1,0 +1,106 @@
+name: Fila de publicação (vídeos prontos do PC)
+
+# Publica UM vídeo da fila (data/fila_publicacao.json) por execução:
+# o primeiro cuja hora já chegou. É disparado nos horários marcados
+# (10h e 17h, Cuiabá). O vídeo fica no branch fila/<slug>.
+
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: "Forçar um vídeo específico da fila (vazio = o próximo da vez)"
+        required: false
+        default: ""
+
+concurrency:
+  group: fila-publicacao
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar dependências
+        run: pip install -r requirements.txt pynacl
+
+      - name: Escolher o vídeo da vez
+        id: fila
+        env:
+          SLUG: ${{ inputs.slug }}
+        run: python -u scripts/fila/fila.py escolher
+
+      - name: Baixar o vídeo do branch da fila
+        if: steps.fila.outputs.slug != ''
+        run: |
+          git fetch --depth 1 origin "fila/${{ steps.fila.outputs.slug }}"
+          git restore --source=FETCH_HEAD --worktree -- pronto/
+          ls -la pronto
+
+      - name: Publicar no YouTube
+        id: yt
+        if: steps.fila.outputs.slug != '' && steps.fila.outputs.youtube == 'pendente'
+        continue-on-error: true
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          YOUTUBE_PRIVACY_STATUS: public
+          VIDEO_PATH: pronto/video.mp4
+          THUMBNAIL_PATH: pronto/capa.png
+        run: python -u scripts/upload_youtube.py 2>&1 | tee output/youtube.log
+
+      - name: Mandar o rascunho para o TikTok
+        id: tt
+        if: steps.fila.outputs.slug != '' && steps.fila.outputs.tiktok == 'pendente'
+        continue-on-error: true
+        env:
+          TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
+          TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
+          TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
+          GH_PAT_FOR_SECRETS: ${{ secrets.GH_PAT_FOR_SECRETS }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          VIDEO_PATH: pronto/video.mp4
+          TIKTOK_MODO: rascunho
+        run: python -u scripts/upload_tiktok.py
+
+      - name: Registrar o resultado na fila
+        id: reg
+        if: always() && steps.fila.outputs.slug != ''
+        continue-on-error: true
+        env:
+          SLUG: ${{ steps.fila.outputs.slug }}
+          YT_OUTCOME: ${{ steps.fila.outputs.youtube == 'feito' && 'feito' || steps.yt.outcome }}
+          TT_OUTCOME: ${{ steps.fila.outputs.tiktok == 'feito' && 'feito' || steps.tt.outcome }}
+        run: python -u scripts/fila/fila.py registrar
+
+      - name: Salvar a fila no repositório
+        if: always() && steps.fila.outputs.slug != ''
+        run: |
+          git config user.name "pipeline-fila"
+          git config user.email "pipeline-fila@users.noreply.github.com"
+          rm -rf pronto
+          git reset -q
+          git add data/fila_publicacao.json data/assuntos_3d_usados.json
+          git commit -m "Fila: ${{ steps.fila.outputs.slug }}" || exit 0
+          for i in 1 2 3; do
+            git pull --rebase origin main && git push origin HEAD:main && break
+            sleep 5
+          done
+
+      - name: Apagar o branch do vídeo (já publicado nas duas)
+        if: steps.reg.outputs.concluido == 'sim'
+        run: git push origin --delete "fila/${{ steps.fila.outputs.slug }}" || true
+
+      - name: Falhou alguma plataforma?
+        if: steps.reg.outcome == 'failure'
+        run: |
+          echo "Alguma plataforma falhou; o vídeo continua na fila e será tentado de novo no próximo horário."
+          exit 1
