@@ -121,9 +121,11 @@
       "legenda_tiktok": "O livro que previu o Titanic 14 anos antes #shorts #titanic #historia #coincidencia #curiosidades",
       "comentario": "Foi pura coincidência, ou ele previu o futuro? 👇",
       "duracao": 85.4,
-      "youtube": null,
-      "tiktok": null,
-      "status": "pendente"
+      "youtube": "https://youtu.be/7r-KMsK4I0Q",
+      "tiktok": "rascunho enviado",
+      "status": "publicado",
+      "youtube_em": "2026-12-14T21:01:42+00:00",
+      "tiktok_em": "2026-12-14T21:01:42+00:00"
     },
     {
       "slug": "o-vaso-que-sentia-terremotos",
