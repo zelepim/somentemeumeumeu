@@ -205,9 +205,11 @@
       "legenda_tiktok": "O computador de 2 mil anos achado no fundo do mar #shorts #historia #grecia #arqueologia #curiosidades",
       "comentario": "Você acha que os gregos tinham mais tecnologia do que a gente imagina? 👇",
       "duracao": 87.4,
-      "youtube": null,
-      "tiktok": null,
-      "status": "pendente"
+      "youtube": "publicado",
+      "tiktok": "rascunho enviado",
+      "status": "publicado",
+      "youtube_em": "2026-12-16T21:01:57+00:00",
+      "tiktok_em": "2026-12-16T21:01:57+00:00"
     },
     {
       "slug": "o-mosquito-que-derrotou-napoleao",
