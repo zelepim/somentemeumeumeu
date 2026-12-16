@@ -31,76 +31,90 @@ jobs:
       - name: Instalar dependências
         run: pip install -r requirements.txt pynacl
 
-      - name: Escolher o vídeo da vez
+      - name: Escolher o vídeo da vez (cada plataforma segue a sua agenda)
         id: fila
         env:
           SLUG: ${{ inputs.slug }}
         run: python -u scripts/fila/fila.py escolher
 
-      - name: Baixar o vídeo do branch da fila
-        if: steps.fila.outputs.slug != ''
+      - name: Baixar os vídeos dos branches da fila
+        if: steps.fila.outputs.slug_yt != '' || steps.fila.outputs.slug_tt != ''
+        shell: bash
         run: |
-          git fetch --depth 1 origin "fila/${{ steps.fila.outputs.slug }}"
-          git restore --source=FETCH_HEAD --worktree -- pronto/
-          ls -la pronto
+          for s in ${{ steps.fila.outputs.slug_yt }} ${{ steps.fila.outputs.slug_tt }}; do
+            [ -d "videos/$s" ] && continue
+            mkdir -p "videos/$s"
+            git fetch --depth 1 origin "fila/$s"
+            git archive FETCH_HEAD pronto | tar -x -C "videos/$s"
+            ls -la "videos/$s/pronto"
+          done
 
       - name: Publicar no YouTube
         id: yt
-        if: steps.fila.outputs.slug != '' && steps.fila.outputs.youtube == 'pendente'
+        if: steps.fila.outputs.slug_yt != ''
         continue-on-error: true
+        shell: bash
         env:
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
           YOUTUBE_PRIVACY_STATUS: public
-          VIDEO_PATH: pronto/video.mp4
-          THUMBNAIL_PATH: pronto/capa.png
-        run: python -u scripts/upload_youtube.py 2>&1 | tee output/youtube.log
+          VIDEO_PATH: videos/${{ steps.fila.outputs.slug_yt }}/pronto/video.mp4
+          THUMBNAIL_PATH: videos/${{ steps.fila.outputs.slug_yt }}/pronto/capa.png
+        run: |
+          set -o pipefail
+          cp output/yt/script.json output/script.json
+          python -u scripts/upload_youtube.py 2>&1 | tee output/youtube.log
 
       - name: Mandar o rascunho para o TikTok
         id: tt
-        if: steps.fila.outputs.slug != '' && steps.fila.outputs.tiktok == 'pendente'
+        if: steps.fila.outputs.slug_tt != ''
         continue-on-error: true
+        shell: bash
         env:
           TIKTOK_CLIENT_KEY: ${{ secrets.TIKTOK_CLIENT_KEY }}
           TIKTOK_CLIENT_SECRET: ${{ secrets.TIKTOK_CLIENT_SECRET }}
           TIKTOK_REFRESH_TOKEN: ${{ secrets.TIKTOK_REFRESH_TOKEN }}
           GH_PAT_FOR_SECRETS: ${{ secrets.GH_PAT_FOR_SECRETS }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          VIDEO_PATH: pronto/video.mp4
+          VIDEO_PATH: videos/${{ steps.fila.outputs.slug_tt }}/pronto/video.mp4
           TIKTOK_MODO: rascunho
-        run: python -u scripts/upload_tiktok.py
+        run: |
+          cp output/tt/script.json output/script.json
+          python -u scripts/upload_tiktok.py
 
       - name: Registrar o resultado na fila
         id: reg
-        if: always() && steps.fila.outputs.slug != ''
-        continue-on-error: true
+        if: always() && (steps.fila.outputs.slug_yt != '' || steps.fila.outputs.slug_tt != '')
         env:
-          SLUG: ${{ steps.fila.outputs.slug }}
-          YT_OUTCOME: ${{ steps.fila.outputs.youtube == 'feito' && 'feito' || steps.yt.outcome }}
-          TT_OUTCOME: ${{ steps.fila.outputs.tiktok == 'feito' && 'feito' || steps.tt.outcome }}
+          SLUG_YT: ${{ steps.fila.outputs.slug_yt }}
+          SLUG_TT: ${{ steps.fila.outputs.slug_tt }}
+          YT_OUTCOME: ${{ steps.yt.outcome }}
+          TT_OUTCOME: ${{ steps.tt.outcome }}
         run: python -u scripts/fila/fila.py registrar
 
       - name: Salvar a fila no repositório
-        if: always() && steps.fila.outputs.slug != ''
+        if: always() && steps.reg.outcome == 'success'
+        shell: bash
         run: |
           git config user.name "pipeline-fila"
           git config user.email "pipeline-fila@users.noreply.github.com"
-          rm -rf pronto
           git reset -q
           git add data/fila_publicacao.json data/assuntos_3d_usados.json
-          git commit -m "Fila: ${{ steps.fila.outputs.slug }}" || exit 0
+          git commit -m "Fila: yt=${{ steps.fila.outputs.slug_yt }} tt=${{ steps.fila.outputs.slug_tt }}" || exit 0
           for i in 1 2 3; do
             git pull --rebase origin main && git push origin HEAD:main && break
             sleep 5
           done
 
-      - name: Apagar o branch do vídeo (já publicado nas duas)
-        if: steps.reg.outputs.concluido == 'sim'
-        run: git push origin --delete "fila/${{ steps.fila.outputs.slug }}" || true
+      - name: Apagar os branches dos vídeos já publicados nas duas
+        if: steps.reg.outputs.apagar != ''
+        shell: bash
+        run: |
+          for s in ${{ steps.reg.outputs.apagar }}; do git push origin --delete "fila/$s" || true; done
 
       - name: Falhou alguma plataforma?
-        if: steps.reg.outcome == 'failure'
+        if: steps.reg.outputs.falhou == 'sim'
         run: |
           echo "Alguma plataforma falhou; o vídeo continua na fila e será tentado de novo no próximo horário."
           exit 1

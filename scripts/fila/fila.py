@@ -7,7 +7,7 @@ plataforma. O vídeo fica no branch "fila/<slug>" (pronto/video.mp4 e
 pronto/capa.png); depois de publicado nas duas plataformas o branch é apagado.
 
 Uso:
-  python scripts/fila/fila.py escolher    # escolhe o item e monta output/script.json
+  python scripts/fila/fila.py escolher    # escolhe o vídeo da vez de cada plataforma
   python scripts/fila/fila.py registrar   # grava o resultado (YT_OUTCOME/TT_OUTCOME)
   python scripts/fila/fila.py status      # mostra a fila
 """
@@ -58,79 +58,103 @@ def falta(item):
     return not item.get("youtube") or not item.get("tiktok")
 
 
+def _script(item, destino):
+    destino.mkdir(parents=True, exist_ok=True)
+    script = {
+        "title": item["titulo"],
+        "description": item["descricao"],
+        "tags": item["tags"],
+        "tiktok_caption": item["legenda_tiktok"],
+    }
+    (destino / "script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def escolher():
+    """Escolhe, para cada plataforma, o primeiro vídeo cuja hora chegou e que
+    ainda falta nela. Assim, se uma plataforma estiver com problema, a outra
+    continua seguindo a agenda."""
     dados = carregar()
     forcado = (os.environ.get("SLUG") or "").strip()
-    escolhido = None
+    yt = tt = None
     for item in dados["itens"]:
         if forcado:
             if item["slug"] == forcado:
-                escolhido = item
+                yt = item if not item.get("youtube") else None
+                tt = item if not item.get("tiktok") else None
                 break
             continue
         quando = datetime.datetime.fromisoformat(item["quando"])
-        if falta(item) and quando <= agora() + TOLERANCIA:
-            escolhido = item
+        if quando > agora() + TOLERANCIA:
             break
+        if yt is None and not item.get("youtube"):
+            yt = item
+        if tt is None and not item.get("tiktok"):
+            tt = item
 
-    if not escolhido:
+    saida("slug_yt", yt["slug"] if yt else "")
+    saida("slug_tt", tt["slug"] if tt else "")
+    if yt:
+        _script(yt, OUTPUT / "yt")
+        resumo(f"### YouTube: {yt['titulo']} (`{yt['slug']}`, marcado para {yt['quando']})")
+    if tt:
+        _script(tt, OUTPUT / "tt")
+        resumo(f"### TikTok: {tt['titulo']} (`{tt['slug']}`, marcado para {tt['quando']})")
+    if not yt and not tt:
         resumo("Nenhum vídeo da fila está na hora agora.")
-        saida("slug", "")
-        return
-
-    OUTPUT.mkdir(exist_ok=True)
-    script = {
-        "title": escolhido["titulo"],
-        "description": escolhido["descricao"],
-        "tags": escolhido["tags"],
-        "tiktok_caption": escolhido["legenda_tiktok"],
-    }
-    (OUTPUT / "script.json").write_text(json.dumps(script, ensure_ascii=False, indent=2), encoding="utf-8")
-    saida("slug", escolhido["slug"])
-    saida("youtube", "feito" if escolhido.get("youtube") else "pendente")
-    saida("tiktok", "feito" if escolhido.get("tiktok") else "pendente")
-    resumo(f"### Fila: {escolhido['titulo']}\n- slug: `{escolhido['slug']}`\n- horário marcado: {escolhido['quando']}")
 
 
 def registrar():
-    slug = os.environ["SLUG"]
-    yt, tt = os.environ.get("YT_OUTCOME", ""), os.environ.get("TT_OUTCOME", "")
     dados = carregar()
-    item = next(i for i in dados["itens"] if i["slug"] == slug)
+    por_slug = {i["slug"]: i for i in dados["itens"]}
     hoje = agora().isoformat(timespec="seconds")
+    falhou = False
+    mexidos = []
 
-    if yt == "success":
-        log = OUTPUT / "youtube.log"
+    slug_yt, yt = os.environ.get("SLUG_YT", ""), os.environ.get("YT_OUTCOME", "")
+    if slug_yt:
+        item = por_slug[slug_yt]
+        mexidos.append(item)
         url = ""
+        log = OUTPUT / "youtube.log"
         if log.exists():
-            m = re.search(r"https://youtu\.be/\S+", log.read_text(encoding="utf-8", errors="ignore"))
-            url = m.group(0) if m else ""
-        item["youtube"] = url or "publicado"
-        item["youtube_em"] = hoje
-    if tt == "success":
-        item["tiktok"] = "rascunho enviado"
-        item["tiktok_em"] = hoje
+            m = re.search(r"Vídeo publicado: (https://youtu\.be/\S+)", log.read_text(encoding="utf-8", errors="ignore"))
+            url = m.group(1) if m else ""
+        if yt == "success" and url:
+            item["youtube"] = url
+            item["youtube_em"] = hoje
+            resumo(f"- YouTube: {item['titulo']} → {url}")
+        else:
+            falhou = True
+            resumo(f"- YouTube: FALHOU em {item['titulo']} (fica na fila)")
 
-    concluido = not falta(item)
-    if concluido:
-        item["status"] = "publicado"
-        # histórico usado pelo relatório semanal de engajamento
-        usados = json.loads(USADOS.read_text(encoding="utf-8")) if USADOS.exists() else []
-        if not any(u.get("slug") == slug for u in usados):
-            usados.append({"assunto": item["titulo"], "slug": slug, "titulo": item["titulo"],
-                           "origem": "pc", "duracao": item.get("duracao"),
-                           "data": agora().date().isoformat(), "publicado": True})
-            USADOS.write_text(json.dumps(usados, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    slug_tt, tt = os.environ.get("SLUG_TT", ""), os.environ.get("TT_OUTCOME", "")
+    if slug_tt:
+        item = por_slug[slug_tt]
+        mexidos.append(item)
+        if tt == "success":
+            item["tiktok"] = "rascunho enviado"
+            item["tiktok_em"] = hoje
+            resumo(f"- TikTok: rascunho de {item['titulo']} enviado")
+            resumo(f"- Legenda para o TikTok: `{item['legenda_tiktok']}`")
+            resumo(f"- Comentário para fixar: `{item['comentario']}`")
+        else:
+            falhou = True
+            resumo(f"- TikTok: FALHOU em {item['titulo']} (fica na fila)")
+
+    apagar = []
+    for item in {id(i): i for i in mexidos}.values():
+        if not falta(item):
+            item["status"] = "publicado"
+            apagar.append(item["slug"])
+            usados = json.loads(USADOS.read_text(encoding="utf-8")) if USADOS.exists() else []
+            if not any(u.get("slug") == item["slug"] for u in usados):
+                usados.append({"assunto": item["titulo"], "slug": item["slug"], "titulo": item["titulo"],
+                               "origem": "pc", "duracao": item.get("duracao"),
+                               "data": agora().date().isoformat(), "publicado": True})
+                USADOS.write_text(json.dumps(usados, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     salvar(dados)
-
-    resumo(f"- YouTube: {item.get('youtube') or 'FALHOU (fica para a próxima execução)'}")
-    resumo(f"- TikTok: {item.get('tiktok') or 'FALHOU (fica para a próxima execução)'}")
-    if item.get("tiktok") and tt == "success":
-        resumo(f"- Legenda para o TikTok: `{item['legenda_tiktok']}`")
-    resumo(f"- Comentário para fixar: `{item['comentario']}`")
-    saida("concluido", "sim" if concluido else "nao")
-    if not concluido:
-        sys.exit(1)
+    saida("apagar", " ".join(apagar))
+    saida("falhou", "sim" if falhou else "nao")
 
 
 def status():
