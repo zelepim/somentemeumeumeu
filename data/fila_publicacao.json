@@ -515,9 +515,11 @@
       ],
       "legenda_tiktok": "A explosão que derrubou milhões de árvores e não deixou buraco #shorts #tunguska #ciencia #curiosidades #espaco",
       "comentario": "Se você visse uma bola de fogo no céu: corria ou filmava? 👇",
-      "youtube": null,
-      "tiktok": null,
-      "status": "pendente"
+      "youtube": "https://youtu.be/RluZgpYRcfo",
+      "tiktok": "rascunho enviado",
+      "status": "publicado",
+      "youtube_em": "2026-12-24T14:01:29+00:00",
+      "tiktok_em": "2026-12-24T14:01:29+00:00"
     },
     {
       "slug": "a-flor-que-valia-uma-casa",
