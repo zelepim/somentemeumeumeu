@@ -305,5 +305,14 @@
     "duracao": null,
     "data": "2026-12-25",
     "publicado": true
+  },
+  {
+    "assunto": "Um porco quase começou uma guerra",
+    "slug": "a-guerra-por-causa-de-um-porco",
+    "titulo": "Um porco quase começou uma guerra",
+    "origem": "pc",
+    "duracao": null,
+    "data": "2026-12-26",
+    "publicado": true
   }
 ]
