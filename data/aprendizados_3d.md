@@ -1,27 +1,29 @@
 # Aprendizados do público
 
+*Base: 39 vídeos publicados entre 9 e 27/12/2026. Muitos têm menos de uma semana e alguns têm menos de 10 views, então as conclusões abaixo são indicativas, não definitivas.*
+
 ## Observações
 
-1. **Curiosidades com "resposta surpreendente" no título tendem a ir bem.** "Os romanos tinham uma sala só para vomitar? (não!)" (nota 79,3) e "A taça romana que muda de cor" (74,6) estão no topo. Porém, o próprio campo `nota` mistura alcance, retenção e interação, e a amostra é pequena, então isso é um sinal, não uma regra.
+1. **Títulos com ponto de virada ou número concreto puxam mais alcance.** "Ele chegou em primeiro na maratona. De carro!" (nota 65,6) e "O pássaro que venceu o exército da Austrália" (44,4) estão no topo. Os dois têm contraste ou um fato inesperado no título.
 
-2. **Temas de história antiga/romana aparecem bem representados entre os melhores.** Os três primeiros são romanos ou antigos, e o vaso chinês de 2 mil anos (51,4) também. Ainda assim, "Troia existiu mesmo?" (37,5) e "Os romanos lavavam roupa com xixi" (24,6) ficaram abaixo, então o tema sozinho não garante desempenho.
+2. **Histórias de desastre e engenharia tiveram boa retenção.** "A explosão que derrubou milhões de árvores e não deixou buraco" (61,5% assistido) e "A cidade que está pegando fogo desde 1962" (61,6%) mantêm o público. Já "Por que o Brasil fala português?" (40,1%) e "O prédio novo que caiu..." (32,5%) perderam mais gente, mesmo com alcance razoável.
 
-3. **Retenção é o ponto fraco mais visível.** Onde há dado de retenção, ela varia de 32% a 79%. Os vídeos com retenção abaixo de 40% (Ronan Point, Torre de Pisa, Titanic, Brasil e português) concentram notas medianas ou baixas, o que sugere que o início ou o ritmo perde o espectador. Só há dado de retenção para 8 vídeos, então isso merece checagem antes de virar regra.
+3. **Temas de "curiosidade cotidiana" e Roma/Egito tiveram desempenho mediano para baixo.** "Os romanos tinham uma sala só para vomitar? (não!)" (21,5) e "Os romanos lavavam roupa com xixi..." (11,4) ficaram abaixo da média, assim como a maquiagem egípcia (33,4, mas com 1 view). Com 2 ou 3 casos, isso sugere cautela, não uma regra.
 
-4. **Títulos com erro ou inversão de expectativa funcionam melhor que títulos só descritivos.** "Uma cidade maia foi achada pesquisando na internet" (48,5) e "Uma palavra mal traduzida criou os marcianos" (42,0) são mais curiosos do que "Por que o Brasil fala português?" (45,0), que tem mais views mas retenção baixa. Vale notar que essa comparação é fraca: são só dois casos de cada lado.
+4. **Não há padrão claro no formato do gancho.** Quase todos os vídeos têm o campo `gancho` vazio, e só três têm tema e gancho preenchidos (Torre de Pisa, Ronan Point, e um sem gancho). Por isso não dá para afirmar que ganchos explícitos funcionem melhor ou pior.
 
-5. **Os últimos vídeos publicados (20/12 e 19/12) ainda têm pouquíssimas views, e isso não é desempenho ruim.** "A floresta plantada para uma guerra que não veio" (1 view, dia 20) e "A maquiagem egípcia..." (0 views, dia 19) estão muito recentes para qualquer conclusão. Não os inclua na leitura de padrões até acumularem alguns dias.
+5. **Os números de retenção e interação são pouco confiáveis.** Vários vídeos têm `porcentagem_assistida` vazia, valores impossíveis (141,92%) ou interação de 0,0 e 1,0 com amostra de 1 a 5 views. Antes de decidir com base nisso, vale esperar mais dados.
 
 ## Orientações para os próximos roteiros
 
-1. **Abra com a resposta ou a contradição nos primeiros segundos.** Como a retenção cai nos vídeos mais longos ou mais lentos, comece pelo fato surpreendente ("não!", "só não caiu porque...") e só depois explique o contexto.
+1. **Teste títulos com contraste ou resultado inesperado** ("ele venceu de carro", "um porco quase começou uma guerra"), mantendo a promessa verdadeira com o conteúdo.
 
-2. **Teste títulos no formato "X aconteceu por causa de um erro inesperado".** Os exemplos com erro de tradução ou pesquisa na internet tiveram desempenho razoável com pouca amostra. Vale testar mais alguns antes de concluir.
+2. **Priorize assuntos de engenharia, desastres e fenômenos físicos**, que têm segurando a audiência até o fim. Vale repetir o formato para confirmar.
 
-3. **Mantenha o foco em história antiga e romana, mas varie o formato.** É onde estão os melhores resultados, mas o tema não garante sucesso. Experimente ângulos diferentes (cotidiano, higiene, ciência) dentro desse guarda-chuva.
+3. **Use os tópicos com retenção alta como modelo de estrutura**, começando com a cena ou o fato mais inusitado logo no início.
 
-4. **Use o campo `gancho` de forma consistente.** Muitos vídeos (incluindo alguns dos melhores) não têm gancho preenchido, então não dá para comparar o efeito do gancho. Preencher esse campo em todos os próximos roteiros permite medir isso.
+4. **Preencha sempre `tema` e `gancho`** nos próximos vídeos, para que a análise futura consiga comparar estilos de gancho.
 
-5. **Acompanhe retenção em todos os vídeos.** Hoje ela está faltando em boa parte da base (só 8 de 25 têm dado). Sem ela, não dá para separar problemas de gancho de problemas de duração ou ritmo.
+5. **Espere pelo menos 2 a 3 semanas e uma amostra maior** (ideal: ~10 vídeos por tema) antes de concluir qualquer coisa sobre temas específicos como Roma ou Egito. Enquanto isso, corrija a coleta de retenção, que está com valores inválidos.
 
-_Atualizado em 2026-12-20 com 21 vídeos._
+_Atualizado em 2026-12-27 com 35 vídeos._
