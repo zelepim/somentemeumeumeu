@@ -655,9 +655,11 @@
       ],
       "legenda_tiktok": "A Nasa perdeu uma nave por causa de uma medida #shorts #nasa #marte #ciencia #curiosidades",
       "comentario": "Você já errou uma conta por causa da medida? Conta aqui 👇",
-      "youtube": null,
-      "tiktok": null,
-      "status": "pendente"
+      "youtube": "https://youtu.be/dXornMaD2IU",
+      "tiktok": "rascunho enviado",
+      "status": "publicado",
+      "youtube_em": "2026-12-27T21:01:23+00:00",
+      "tiktok_em": "2026-12-27T21:01:23+00:00"
     },
     {
       "slug": "a-onda-de-melaco-de-boston",
