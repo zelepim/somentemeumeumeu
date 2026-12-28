@@ -675,9 +675,11 @@
       ],
       "legenda_tiktok": "A onda de melaço que arrasou um bairro de Boston #shorts #historia #engenharia #boston #curiosidades",
       "comentario": "O que você faria se visse essa onda chegando? 👇",
-      "youtube": null,
-      "tiktok": null,
-      "status": "pendente"
+      "youtube": "https://youtu.be/MqgtVyrrfA4",
+      "tiktok": "rascunho enviado",
+      "status": "publicado",
+      "youtube_em": "2026-12-28T14:01:44+00:00",
+      "tiktok_em": "2026-12-28T14:01:44+00:00"
     },
     {
       "slug": "a-piramide-torta",
