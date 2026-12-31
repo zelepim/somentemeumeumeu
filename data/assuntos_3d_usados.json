@@ -404,5 +404,14 @@
     "duracao": null,
     "data": "2026-12-31",
     "publicado": true
+  },
+  {
+    "assunto": "O buraco mais fundo do mundo tem 12 quilômetros!",
+    "slug": "o-buraco-mais-fundo-do-mundo",
+    "titulo": "O buraco mais fundo do mundo tem 12 quilômetros!",
+    "origem": "pc",
+    "duracao": null,
+    "data": "2026-12-31",
+    "publicado": true
   }
 ]

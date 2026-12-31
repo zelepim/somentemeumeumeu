@@ -816,9 +816,11 @@
       ],
       "legenda_tiktok": "O buraco mais fundo do mundo tem 12 quilômetros! #shorts #curiosidades #ciencia #engenharia #terra",
       "comentario": "O que você acha que tem lá embaixo? 👇",
-      "youtube": null,
-      "tiktok": null,
-      "status": "pendente"
+      "youtube": "https://youtu.be/aO6Ty6cvark",
+      "tiktok": "rascunho enviado",
+      "status": "publicado",
+      "youtube_em": "2026-12-31T21:01:22+00:00",
+      "tiktok_em": "2026-12-31T21:01:22+00:00"
     },
     {
       "slug": "o-cavalo-que-sabia-matematica",
