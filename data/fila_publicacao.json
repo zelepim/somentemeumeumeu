@@ -856,9 +856,11 @@
       ],
       "legenda_tiktok": "O dia em que o Sol deu choque nas pessoas #shorts #curiosidades #espaco #sol #historia",
       "comentario": "O que você faria numa semana sem luz e sem internet? 👇",
-      "youtube": null,
-      "tiktok": null,
-      "status": "pendente"
+      "youtube": "https://youtu.be/M6Co70piB-M",
+      "tiktok": "rascunho enviado",
+      "status": "publicado",
+      "youtube_em": "2027-01-01T21:01:17+00:00",
+      "tiktok_em": "2027-01-01T21:01:17+00:00"
     },
     {
       "slug": "o-dia-em-que-um-pais-trocou-de-lado",
