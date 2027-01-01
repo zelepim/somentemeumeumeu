@@ -836,9 +836,11 @@
       ],
       "legenda_tiktok": "O cavalo que sabia matemática (e enganou cientistas) #shorts #historia #curiosidades #ciencia #cavalo",
       "comentario": "Seu bicho também lê você? O que ele já descobriu? 👇",
-      "youtube": null,
-      "tiktok": null,
-      "status": "pendente"
+      "youtube": "https://youtu.be/OxWj6vNIIDI",
+      "tiktok": "rascunho enviado",
+      "status": "publicado",
+      "youtube_em": "2027-01-01T14:01:33+00:00",
+      "tiktok_em": "2027-01-01T14:01:33+00:00"
     },
     {
       "slug": "o-dia-em-que-o-sol-deu-choque",

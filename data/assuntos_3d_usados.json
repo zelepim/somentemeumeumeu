@@ -413,5 +413,14 @@
     "duracao": null,
     "data": "2026-12-31",
     "publicado": true
+  },
+  {
+    "assunto": "O cavalo que sabia matemática (e enganou cientistas)",
+    "slug": "o-cavalo-que-sabia-matematica",
+    "titulo": "O cavalo que sabia matemática (e enganou cientistas)",
+    "origem": "pc",
+    "duracao": null,
+    "data": "2027-01-01",
+    "publicado": true
   }
 ]
