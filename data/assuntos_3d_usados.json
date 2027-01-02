@@ -431,5 +431,14 @@
     "duracao": null,
     "data": "2027-01-01",
     "publicado": true
+  },
+  {
+    "assunto": "O dia em que um país inteiro trocou de lado na rua",
+    "slug": "o-dia-em-que-um-pais-trocou-de-lado",
+    "titulo": "O dia em que um país inteiro trocou de lado na rua",
+    "origem": "pc",
+    "duracao": null,
+    "data": "2027-01-02",
+    "publicado": true
   }
 ]
